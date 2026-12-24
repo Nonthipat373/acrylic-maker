@@ -29,7 +29,8 @@ button{font:500 15px/1.4 Anuphan,sans-serif;color:inherit;background:none;border
 .slab[aria-expanded=true]{background:var(--line);transform:translateY(4px);box-shadow:0 0 0 var(--lip)}
 button:disabled{opacity:.45;cursor:not-allowed}
 
-#app:not([data-kind=charm]) .charm,#app[data-kind=charm] .standy{display:none!important}
+/* data-for lists the kinds a control belongs to. */
+[data-kind=standy] [data-for]:not([data-for~=standy]),[data-kind=charm] [data-for]:not([data-for~=charm]),[data-kind=cd] [data-for]:not([data-for~=cd]){display:none!important}
 .dots{display:flex;gap:8px}
 .dots label{position:relative;cursor:pointer}
 #title .kind{display:inline-flex;margin:4px 0 12px;background:#fff;box-shadow:0 4px 0 var(--lip);pointer-events:auto;color:var(--ink)}
@@ -47,7 +48,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .pick{display:flex;background:var(--tint);border-radius:12px;padding:4px}
 .pick label{flex:1;position:relative}
 #panel .group .pick span{padding-inline:8px}
-.pick span{display:block;padding:7px 13px;border-radius:9px;text-align:center;font-size:15px;white-space:nowrap;cursor:pointer}
+.pick input+span{display:block;padding:7px 13px;border-radius:9px;text-align:center;font-size:15px;white-space:nowrap;cursor:pointer}
 .pick input:checked+span{background:#fff;font-weight:600;box-shadow:0 2px 0 var(--lip)}
 .upload:focus-within:has(:focus-visible),:is(.pick,.dots,.shapes) input:focus-visible+span,button:focus-visible,summary:focus-visible,input[type=range]:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 

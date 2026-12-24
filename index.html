@@ -10,7 +10,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M9 25V12a7 7 0 0 1 14 0v13z' fill='%23ffc928' stroke='%232b2f63' stroke-width='3'/><path d='M4 28h24' stroke='%232b2f63' stroke-width='4' stroke-linecap='round'/></svg>">
 </head>
 <body>
-<main id="app">
+<main id="app" data-kind="standy">
   <canvas id="view" tabindex="0" aria-label="ชิ้นงานสามมิติ ลากหรือกดลูกศรเพื่อหมุน กด Enter เพื่อจิ้ม"></canvas>
   <div id="sheet" hidden></div>
 
@@ -19,12 +19,19 @@
     <fieldset class="pick kind"><legend class="sr">ทำเป็น</legend>
       <label><input type="radio" name="kind" value="standy" checked><span>สแตนดี้</span></label>
       <label><input type="radio" name="kind" value="charm"><span>พวงกุญแจ</span></label>
+      <label><input type="radio" name="kind" value="cd"><span>กล่องซีดี</span></label>
     </fieldset>
-    <p id="fileHint">ลากเพื่อหมุน <span class="standy">จิ้มให้โยก</span><span class="charm">จิ้มให้แกว่ง</span><br>รูปไม่ถูกส่งออกจากเครื่องคุณ</p>
+    <p id="fileHint">ลากเพื่อหมุน <span data-for="standy">จิ้มให้โยก</span><span data-for="charm">จิ้มให้แกว่ง</span><span data-for="cd">จิ้มให้เปิดฝา</span><br>รูปไม่ถูกส่งออกจากเครื่องคุณ</p>
   </header>
 
   <aside id="panel" aria-label="ปรับแต่ง" hidden>
-    <fieldset class="group"><legend>ตัดพื้นหลัง</legend>
+    <fieldset class="group" data-for="cd"><legend>ภาพปก</legend>
+      <label class="slide"><span>ซูม</span><output></output><input type="range" id="coverZoom" min="100" max="300" value="100" data-unit="%"></label>
+      <label class="slide"><span>เลื่อนซ้ายขวา</span><output></output><input type="range" id="coverX" min="-100" max="100" value="0" data-unit="%"></label>
+      <label class="slide"><span>เลื่อนขึ้นลง</span><output></output><input type="range" id="coverY" min="-100" max="100" value="0" data-unit="%"></label>
+    </fieldset>
+
+    <fieldset class="group" data-for="standy charm"><legend>ตัดพื้นหลัง</legend>
       <div class="pick">
         <label><input type="radio" name="cut" value="none" checked><span>ไม่ตัด</span></label>
         <label><input type="radio" name="cut" value="colour"><span>ลบสีพื้น</span></label>
@@ -35,9 +42,9 @@
     </fieldset>
 
     <fieldset class="group"><legend>รูปทรง</legend>
-      <label class="slide"><span><span class="standy">ความสูง</span><span class="charm">ขนาดด้านยาว</span></span><output></output><input type="range" id="height" min="40" max="250" value="120" data-unit="มม."></label>
-      <label class="slide"><span>ขอบใสรอบรูป</span><output></output><input type="range" id="margin" min="1" max="8" step="0.5" value="3" data-unit="มม."></label>
-      <div class="row"><span id="thickLabel">ความหนา</span>
+      <label class="slide"><span><span data-for="standy">ความสูง</span><span data-for="charm">ขนาดด้านยาว</span><span data-for="cd">ความกว้างกล่อง</span></span><output></output><input type="range" id="height" min="40" max="250" value="120" data-unit="มม."></label>
+      <label class="slide" data-for="standy charm"><span>ขอบใสรอบรูป</span><output></output><input type="range" id="margin" min="1" max="8" step="0.5" value="3" data-unit="มม."></label>
+      <div class="row" data-for="standy charm"><span id="thickLabel">ความหนา</span>
         <div class="pick" role="radiogroup" aria-labelledby="thickLabel">
           <label><input type="radio" name="thickness" value="2"><span>2 มม.</span></label>
           <label><input type="radio" name="thickness" value="3" checked><span>3 มม.</span></label>
@@ -46,11 +53,11 @@
       </div>
     </fieldset>
 
-    <fieldset class="group charm"><legend>รูห้อย</legend>
+    <fieldset class="group" data-for="charm"><legend>รูห้อย</legend>
       <label class="slide"><span>เลื่อนรูซ้ายขวา</span><output></output><input type="range" id="holeShift" min="-100" max="100" value="0" data-unit="%"></label>
     </fieldset>
 
-    <fieldset class="group standy"><legend>ฐาน</legend>
+    <fieldset class="group" data-for="standy"><legend>ฐาน</legend>
       <div class="pick">
         <label><input type="radio" name="base" value="circle" checked><span>วงกลม</span></label>
         <label><input type="radio" name="base" value="rounded"><span>สี่เหลี่ยมมน</span></label>
@@ -59,26 +66,26 @@
     </fieldset>
 
     <details id="make">
-      <summary>อยากเอาไปตัดจริง</summary>
+      <summary><span data-for="standy charm">อยากเอาไปตัดจริง</span><span data-for="cd">อยากพิมพ์ปกจริง</span></summary>
       <div class="pick">
         <label><input type="radio" name="view" value="3d" checked><span>ดูสามมิติ</span></label>
-        <label><input type="radio" name="view" value="sheet"><span>ดูแผ่นตัด</span></label>
+        <label><input type="radio" name="view" value="sheet"><span>ดู<span data-for="standy charm">แผ่นตัด</span><span data-for="cd">แผ่นพิมพ์</span></span></label>
       </div>
-      <label class="slide standy"><span>ความกว้างเดือย</span><output></output><input type="range" id="tabWidth" min="8" max="60" value="22" data-unit="มม."></label>
-      <label class="slide standy"><span>เลื่อนเดือยซ้ายขวา</span><output></output><input type="range" id="tabShift" min="-100" max="100" value="0" data-unit="%"></label>
+      <label class="slide" data-for="standy"><span>ความกว้างเดือย</span><output></output><input type="range" id="tabWidth" min="8" max="60" value="22" data-unit="มม."></label>
+      <label class="slide" data-for="standy"><span>เลื่อนเดือยซ้ายขวา</span><output></output><input type="range" id="tabShift" min="-100" max="100" value="0" data-unit="%"></label>
       <ul id="notes" aria-live="polite"></ul>
       <div class="files">
-        <button id="saveSvg">ไฟล์ตัด (SVG)</button>
-        <button id="savePng">รูปพื้นใส (PNG)</button>
+        <button id="saveSvg">ไฟล์<span data-for="standy charm">ตัด</span><span data-for="cd">พิมพ์</span> (SVG)</button>
+        <button id="savePng">รูป<span data-for="standy charm">พื้นใส</span><span data-for="cd">ปก</span> (PNG)</button>
       </div>
     </details>
-    <p class="credit">ตัดพื้นหลังด้วย <a href="https://github.com/SkyTNT/anime-segmentation" target="_blank" rel="noopener">anime-segmentation</a> โดย SkyTNT (Apache-2.0) พัฒนาบน <a href="https://github.com/xuebinqin/DIS" target="_blank" rel="noopener">IS-Net</a> โดย Qin et al., ECCV 2022</p>
+    <p class="credit" data-for="standy charm">ตัดพื้นหลังด้วย <a href="https://github.com/SkyTNT/anime-segmentation" target="_blank" rel="noopener">anime-segmentation</a> โดย SkyTNT (Apache-2.0) พัฒนาบน <a href="https://github.com/xuebinqin/DIS" target="_blank" rel="noopener">IS-Net</a> โดย Qin et al., ECCV 2022</p>
   </aside>
 
   <div id="foot">
     <p id="busy" class="toast" role="status" hidden></p>
     <p id="error" class="toast" role="alert" hidden></p>
-    <div id="hangers" class="charm">
+    <div id="hangers" data-for="charm cd">
       <fieldset class="shapes"><legend class="sr">ห่วงห้อย</legend>
           <label><input type="radio" name="hanger" value="ring" checked><span><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="16" cy="11" r="8.5"/><circle cx="16" cy="11" r="5.6" stroke-width="1.2"/><rect x="13.6" y="19" width="4.8" height="6.5" rx="2.4"/><path d="M16 25v4"/></svg>ห่วงกลม</span></label>
           <label><input type="radio" name="hanger" value="ball"><span><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="14" height="24" rx="7" stroke-width="3.4" stroke-dasharray=".1 4.55"/><path d="M23 13v5" stroke-width="4.4"/></svg>โซ่ไข่ปลา</span></label>

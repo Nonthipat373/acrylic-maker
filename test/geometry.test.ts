@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { area, borderColour, buildBase, buildCharm, buildStandy, distanceSq, hangAngle, HOLE, floodBackground, tipAngle, type Mask, type Pt } from '../src/geometry';
-import { charmSheet, cutSheet, standySheet } from '../src/svg';
+import { area, borderColour, build, buildBase, buildCharm, buildStandy, dilate, hangAngle, HOLE, floodBackground, inOnePiece, tipAngle, type Mask, type Pt } from '../src/geometry';
+import { caseSize } from '../src/cdcase';
+import { caseSheet, charmSheet, cutSheet, standySheet } from '../src/svg';
 
 const mask = (w: number, h: number, f: (x: number, y: number) => boolean): Mask =>
   ({ w, h, data: Uint8Array.from({ length: w * h }, (_, i) => +f(i % w, Math.floor(i / w))) });
@@ -23,16 +24,35 @@ const inside = (p: Pt[], x: number, y: number) => {
   return r;
 };
 
-describe('distanceSq', () => {
-  it('matches brute force', () => {
-    const m = mask(17, 13, (x, y) => (x * 7 + y * 11) % 23 === 0);
-    const d = distanceSq(m.data, 17, 13);
-    for (let i = 0; i < d.length; i++) {
-      let best = Infinity;
-      m.data.forEach((v, j) => { if (v) best = Math.min(best, (i % 17 - j % 17) ** 2 + (Math.floor(i / 17) - Math.floor(j / 17)) ** 2); });
-      expect(d[i]).toBe(best);
+describe('drafts', () => {
+  it.each(['standy', 'charm'] as const)('%s: close to the exact shape', kind => {
+    for (const m of [blob, mask(700, 800, (x, y) => y > 300 + 200 * Math.abs(Math.sin(x / 60)) || Math.hypot(x - 350, y - 200) < 150)]) {
+      const o = { height: 120, size: 60, margin: 3, thickness: 3, tabWidth: 22, tabShift: 0, holeShift: 0 };
+      const rough = build(kind, m, o, true)!, exact = build(kind, m, o)!;
+      expect(Math.abs(rough.width - exact.width)).toBeLessThan(.6);
+      expect(Math.abs(rough.height - exact.height)).toBeLessThan(.6);
+      expect(Math.abs(rough.art.x - exact.art.x)).toBeLessThan(.4);
+      expect(Math.abs(rough.art.y - exact.art.y)).toBeLessThan(.6);
     }
   });
+});
+
+describe('dilate', () => {
+  it.each([0, 1, 2.5, 5, 40])('matches brute force at radius %d', r => {
+    const m = mask(37, 23, (x, y) => (x * 7 + y * 11) % 53 === 0), out = dilate(m.data, 37, 23, r);
+    out.forEach((v, i) => {
+      const near = m.data.some((on, j) => on && (i % 37 - j % 37) ** 2 + (Math.floor(i / 37) - Math.floor(j / 37)) ** 2 <= r * r);
+      expect(v).toBe(+near);
+    });
+  });
+});
+
+describe('inOnePiece', () => {
+  const says = (...rows: string[]) => inOnePiece(Uint8Array.from(rows.join(''), c => +(c === '#')), rows[0].length, rows.length);
+  it('follows arms that only meet further down', () => expect(says('#.#.#', '#.#.#', '#####')).toBe(true));
+  it('sees a spiral as one', () => expect(says('#####', '#...#', '#.#.#', '#.###')).toBe(true));
+  it('does not join corners', () => expect(says('##..', '..##')).toBe(false));
+  it('finds an island inside a ring', () => expect(says('#####', '#...#', '#.#.#', '#...#', '#####')).toBe(false));
 });
 
 const shapes: Record<string, Mask> = {
@@ -141,4 +161,21 @@ it('flood fill clears the backdrop but not the same colour inside the figure', (
   expect(px[3]).toBe(0);
   expect(px[(20 * w + 20) * 4 + 3]).toBe(255);
   expect(px[(10 * w + 20) * 4 + 3]).toBe(255);
+});
+
+describe('CD case', () => {
+  it.each([35, 50, 80])('keeps real jewel case proportions at %i mm', width => {
+    const c = caseSize(width);
+    expect(c.width / c.height).toBeCloseTo(142 / 125, 1);
+    expect(c.cover / c.width).toBeCloseTo(120 / 142, 2);
+    expect(2 * c.disc).toBeLessThan(c.cover);
+  });
+  it('prints a square cover and a disc with a hole, without white ink', () => {
+    const svg = cutSheet(caseSheet(50), 'data:a');
+    expect(svg).toContain('d="M8 8h42.25v42.25h-42.25Z"');
+    const disc = svg.split('id="CutContour"')[1].match(/ d="([^"]+)"/g)!;
+    expect(disc).toHaveLength(2);
+    expect(disc[1].match(/M/g)).toHaveLength(2);
+    expect(svg).not.toContain('White');
+  });
 });

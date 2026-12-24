@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EAR, HOLE } from './geometry';
 
 export const HANGERS = ['ring', 'ball', 'lobster', 'heart', 'star', 'strap'] as const;
@@ -116,12 +117,9 @@ export function buildHanger(kind: Hanger, thickness: number, metal: T.Material, 
   if (kind === 'ball') {
     const c = curve(oval(17, 42)), at = hook(c, 1.25), n = Math.round(c.getLength() / 3);
     wireLoop(c, .35, at);
-    const beads = new T.InstancedMesh(new T.SphereGeometry(1.25, 16, 12), metal, n), m = new T.Matrix4();
-    c.getSpacedPoints(n).slice(0, n).forEach((p, i) => beads.setMatrixAt(i, m.makeTranslation(p.x, p.y + at, p.z)));
-    beads.castShadow = true;
-    const clip = new T.Mesh(new T.CapsuleGeometry(1.75, 5.2, 6, 16).translate(8.5, at - 3, 0), metal);
-    clip.castShadow = true;
-    group.add(beads, clip);
+    // One merged mesh: sharing a material with an instanced one makes three.js prepare its shader again every frame.
+    add(mergeGeometries(c.getSpacedPoints(n).slice(0, n).map(p => new T.SphereGeometry(1.25, 16, 12).translate(p.x, p.y + at, p.z))));
+    add(new T.CapsuleGeometry(1.75, 5.2, 6, 16).translate(8.5, at - 3, 0));
     return { group, top: at + seat(c, 1.25) };
   }
 

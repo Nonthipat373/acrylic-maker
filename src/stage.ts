@@ -1,7 +1,8 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { film, type Finish } from './finish';
+import { buildCase, LID, LUG } from './cdcase';
+import { discSheen, film, glare, type Finish } from './finish';
 import { hangAngle, type Base, type Charm, type Piece, type Pt, type Standy } from './geometry';
 import { buildHanger, buildRack, type Hanger, type Metal } from './hanger';
 import type { Paper } from './palette';
@@ -22,7 +23,8 @@ export class Stage {
   private ground: T.Mesh<T.PlaneGeometry, T.ShadowMaterial>;
   private pool: T.Mesh<T.PlaneGeometry, T.MeshBasicMaterial>;
   private casts: { mesh: T.Mesh; of: T.Object3D }[] = [];
-  private haze = new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide });
+  // Two-sided see-through materials are drawn in one go; by default three.js draws them twice and prepares the shader anew each time.
+  private haze = new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true });
   private texture: T.CanvasTexture | null = null;
   private finish: Finish = 'clear';
   private insets: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -30,9 +32,12 @@ export class Stage {
   private high = 0;
   private reach = 1;
   private front = 1;                // how far it comes towards the viewer
+  private middle = 0;               // left-right centre of what is in view
   private floor = 0;
   private aim = new T.Vector3();    // from the ground towards the light
   private charm: { body: T.Group; lean: number } | null = null;
+  /** CD case lid: 0 shut, 1 open, on its way from one to the other. */
+  private lid: { group: T.Group; width: number; open: number; goal: number; at: number } | null = null;
   private drop = 0;
   private kick = 0;
   /** Charm in motion: angle and speed of the hanger, then of the acrylic relative to it. */
@@ -41,18 +46,26 @@ export class Stage {
 
   // Clear faces only add reflections; the cut edge carries the colour, as on real acrylic.
   private face = new T.MeshPhysicalMaterial({ color: 0x000000, roughness: .08, specularIntensity: .6, blending: T.AdditiveBlending, transparent: true, depthWrite: false, envMapIntensity: .22 });
-  private edge = new T.MeshPhysicalMaterial({ color: 0xdff6f3, roughness: .12, transparent: true, opacity: .5, side: T.DoubleSide, depthWrite: false, envMapIntensity: 1.3 });
+  private edge = new T.MeshPhysicalMaterial({ color: 0xdff6f3, roughness: .12, transparent: true, opacity: .5, side: T.DoubleSide, forceSinglePass: true, depthWrite: false, envMapIntensity: 1.3 });
   // Unlit, so the preview shows the colours of the file itself.
-  private print = new T.MeshBasicMaterial({ transparent: true, alphaTest: .02, side: T.DoubleSide });
+  private print = new T.MeshBasicMaterial({ transparent: true, alphaTest: .02, side: T.DoubleSide, forceSinglePass: true });
 
   private metal = new T.MeshStandardMaterial({ envMapIntensity: 1.15 });
   private cord = new T.MeshStandardMaterial({ roughness: .85, envMapIntensity: .3 });
   private rack = new T.MeshStandardMaterial({ color: 0xe9ecf3, roughness: .38, envMapIntensity: .55 });
 
+  private cover = new T.MeshBasicMaterial();
+  private paper = new T.MeshBasicMaterial();
+  // White plastic, kept below full white so its ribs and edges still show in this light.
+  private tray = new T.MeshStandardMaterial({ color: 0xb5b5b7, roughness: .5, envMapIntensity: .4 });
+  private groove = new T.MeshStandardMaterial({ color: 0x95979c, roughness: .6, envMapIntensity: .4 });
+  private mirror = new T.MeshStandardMaterial({ color: 0xdfe3ea, metalness: .95, roughness: .2 });
+
   constructor(private canvas: HTMLCanvasElement) {
     const r = this.renderer = new T.WebGLRenderer({ canvas, antialias: true });
     r.setPixelRatio(Math.min(devicePixelRatio, 2));
     r.toneMapping = T.NoToneMapping;
+    r.debug.checkShaderErrors = import.meta.env.DEV;   // checking makes the page wait for the graphics card
     r.shadowMap.enabled = true;
     r.shadowMap.type = T.VSMShadowMap;
     this.scene.environment = new T.PMREMGenerator(r).fromScene(new RoomEnvironment(), .03).texture;
@@ -82,6 +95,20 @@ export class Stage {
       this.controls.update();
     });
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement!);
+    setTimeout(() => this.warmUp(), 600);
+  }
+
+  /** Prepares the shaders of the other kinds in the background, so switching to them does not stutter. */
+  private warmUp() {
+    const blank = document.createElement('canvas');
+    blank.width = blank.height = 1;
+    if (!this.cover.map) this.setCover(blank, '#fff');
+    const all = new T.Group().add(buildCase(50, this.caseLook()).body, buildHanger('strap', 3, this.metal, this.cord).group, buildRack(-90, 0, this.rack));
+    void this.renderer.compileAsync(all, this.camera, this.scene).catch(() => {}).then(() => all.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose(); }));
+  }
+  private caseLook() {
+    const { face, edge, tray, groove, cover, paper, mirror } = this;
+    return { clear: [face, edge], edge, tray, groove, cover, paper, mirror, sheen: discSheen, film, glare };
   }
 
   private resize() {
@@ -125,7 +152,10 @@ export class Stage {
       const ray = new T.Raycaster();
       ray.setFromCamera(new T.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.camera);
       const hit = ray.intersectObjects([this.figure, this.foot])[0];
-      if (hit) this.poke(hit.point.x > 0 ? -1 : 1);
+      if (!hit) return;
+      let onCase = false;
+      this.charm?.body.traverse(o => { onCase ||= o === hit.object; });
+      this.poke(hit.point.x > 0 ? -1 : 1, onCase);
     });
   }
   /** Metal parts and cord of the charm hanger. */
@@ -137,10 +167,16 @@ export class Stage {
     this.draw();
   }
 
-  /** A standy rocks in its slot when flicked; a charm swings away from the finger. */
-  poke(push = 1) {
-    if (still.matches) return;
+  /** A standy rocks in its slot when flicked; a charm swings away from the finger; a CD case also opens or shuts. */
+  poke(push = 1, onCase = true) {
     const now = performance.now();
+    if (this.lid && onCase) {
+      this.lid.goal = 1 - this.lid.goal;
+      this.lid.at = now;
+      if (still.matches) { this.lid.open = this.lid.goal; this.turnLid(); }
+      this.frame();
+    }
+    if (still.matches) return;
     if (!this.kick) this.swing.at = now;
     this.swing.v = Math.min(2, Math.max(-2, this.swing.v + 1.15 * push));
     this.kick = now;
@@ -165,14 +201,26 @@ export class Stage {
     this.swing = { a: 0, v: 0, b: 0, w: 0, at: 0 };
   }
 
+  setCover(cover: HTMLCanvasElement, card: string) {
+    this.cover.map?.dispose();
+    this.cover.map = new T.CanvasTexture(cover);
+    this.cover.map.colorSpace = T.SRGBColorSpace;
+    this.cover.map.anisotropy = 8;
+    this.cover.needsUpdate = true;
+    this.paper.color.set(card);
+    this.draw();
+  }
+
   private clear() {
     for (const g of [this.figure, this.foot]) {
-      g.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose(); if (o instanceof T.InstancedMesh) o.dispose(); });
+      g.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose(); });
       g.clear();
     }
     for (const c of this.casts) this.scene.remove(c.mesh);
     this.casts = [];
     this.charm = null;
+    this.lid = null;
+    this.middle = 0;
     this.figure.position.set(0, 0, 0);
     this.figure.rotation.set(0, 0, 0);
   }
@@ -252,6 +300,32 @@ export class Stage {
     this.settle(floor, floor + 7, 9, 2 * Math.max(18, ...turned.map(p => Math.abs(p[0]))), thickness);
   }
 
+  buildCd(width: number, kind: Hanger) {
+    const open = this.lid?.goal ?? 0;
+    this.clear();
+    const { body, lid, low } = buildCase(width, this.caseLook());
+    const { group: hanger, top } = buildHanger(kind, LUG, this.metal, this.cord);
+    body.position.y = hanger.position.y = -top;
+    this.figure.add(hanger, body);
+    this.charm = { body, lean: 0 };
+    this.lid = { group: lid, width, open, goal: open, at: 0 };
+    const floor = low - top - 14;
+    this.foot.add(buildRack(floor, 0, this.rack));
+    this.settle(floor, floor + 7, 9, width);
+    this.turnLid();
+    this.frame();
+  }
+
+  /** Puts the lid where it should be and makes room for it in the picture. */
+  private turnLid() {
+    const { group, width, open } = this.lid!, k = open * open * (3 - 2 * open);
+    group.rotation.y = -LID * k;
+    const left = width * (.5 - Math.cos(LID) * k);
+    this.middle = (width / 2 - left) / 2;
+    this.reach = Math.max(36, width / 2 + left);
+    this.front = LUG + width * Math.sin(LID) * k;
+  }
+
   buildStandy(s: Standy, b: Base, thickness: number) {
     this.clear();
     this.addPiece(this.figure, s, thickness);
@@ -292,7 +366,7 @@ export class Stage {
     this.camera.setViewOffset(w, h, (i.right - i.left) / 2, (i.bottom - i.top) / 2, w, h);
 
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
-    const target = new T.Vector3(0, this.low + tall * .47, 0);
+    const target = new T.Vector3(this.middle, this.low + tall * .47, 0);
     const mmPerPx = Math.max(tall * 1.14 / freeH, this.reach * 1.06 / freeW);
     const dist = mmPerPx * h / 2 / Math.tan(this.camera.fov * Math.PI / 360) + this.front;
     this.controls.target.copy(target);
@@ -305,7 +379,7 @@ export class Stage {
   /** A new standy drops into its slot and settles; a new charm is let go and swings. */
   dropIn() {
     if (still.matches) return this.draw();
-    if (this.charm) return this.poke();
+    if (this.charm) return this.poke(1, false);
     this.drop = performance.now();
     this.kick = this.drop + DROP;
     this.draw();
@@ -322,6 +396,14 @@ export class Stage {
   }
 
   private render(now: number) {
+    const l = this.lid;
+    if (l && l.open !== l.goal) {
+      const step = Math.min(50, Math.max(0, now - l.at)) / 620;
+      l.at = now;
+      l.open = l.goal ? Math.min(1, l.open + step) : Math.max(0, l.open - step);
+      this.turnLid();
+      this.frame();                       // also asks for the next picture
+    }
     const t = this.kick ? (now - this.kick) / 1000 : -1;
     if (this.charm) {
       const s = this.swing;
@@ -358,6 +440,7 @@ export class Stage {
   /** A portrait picture sized for sharing, whatever the window looks like. */
   async shot(): Promise<Blob | null> {
     this.rest();
+    if (this.lid) { this.lid.open = this.lid.goal; this.turnLid(); }
     const ratio = this.renderer.getPixelRatio(), pos = this.camera.position.clone();
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(1080, 1350, false);

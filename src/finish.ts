@@ -4,7 +4,7 @@ export type Finish = 'clear' | 'holo' | 'glitter';
 
 /** Film laid over the acrylic. Its colours depend on the viewing angle, so turning the standy makes it play. */
 export const film = new T.ShaderMaterial({
-  transparent: true, depthWrite: false, side: T.DoubleSide,
+  transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true,
   uniforms: { mode: { value: 1 }, strength: { value: 1 } },
   vertexShader: `
     varying vec2 p; varying vec3 v;
@@ -49,5 +49,51 @@ export const film = new T.ShaderMaterial({
         gl_FragColor = vec4(mix(a.rgb, b.rgb, b.a), max(a.a, b.a) * .85);
       }
       gl_FragColor.a *= strength;
+    }`,
+});
+
+/** Rainbow streaks of a disc: its grooves run in circles, so the light fans out from the middle. */
+export const discSheen = new T.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  vertexShader: `
+    varying vec3 along, out_, v;
+    void main() {
+      vec4 w = modelMatrix * vec4(position, 1.);
+      vec2 r = position.xy;
+      out_ = mat3(modelMatrix) * vec3(r, 0.); along = mat3(modelMatrix) * vec3(-r.y, r.x, 0.);
+      v = normalize(cameraPosition - w.xyz);
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }`,
+  fragmentShader: `
+    varying vec3 along, out_, v;
+    void main() {
+      vec3 a = normalize(along), r = normalize(out_); float c = 0.; vec3 sum = vec3(0.);
+      for (int i = 0; i < 3; i++) {
+        vec3 l = normalize(i == 0 ? vec3(-.9, 2., 1.3) : i == 1 ? vec3(1.6, .3, 1.) : vec3(-1.4, -.5, 1.2));
+        vec3 h = normalize(l + v);
+        float s = dot(a, h), k = exp(-s * s * 90.);
+        sum += k * (.5 + .5 * cos(6.28318 * (dot(r, h) * 2.4 + vec3(0., .33, .67)))); c += k;
+      }
+      gl_FragColor = vec4(mix(sum / max(c, .001), vec3(1.), .35), min(.62, c * .55));
+    }`,
+});
+
+/** Window light sliding across the clear lid as it turns. */
+export const glare = new T.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  vertexShader: `
+    varying vec2 p; varying vec3 v;
+    void main() {
+      p = uv;
+      vec4 w = modelMatrix * vec4(position, 1.);
+      v = (vec4(normalize(cameraPosition - w.xyz), 0.) * modelMatrix).xyz;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }`,
+  fragmentShader: `
+    varying vec2 p; varying vec3 v;
+    float band(float d, float at, float wide) { return smoothstep(wide, wide - .012, abs(d - at)); }
+    void main() {
+      float d = p.x + p.y * .55, at = .95 + v.x * 1.1 + v.y * .4;
+      gl_FragColor = vec4(vec3(1.), (band(d, at, .13) + band(d, at + .21, .03)) * (.09 + .13 * p.y));
     }`,
 });

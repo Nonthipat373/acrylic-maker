@@ -1,8 +1,9 @@
-// Drives the built site in real Chrome. SHOTS=dir keeps screenshots, KIND=charm runs only the keychain,
-// AI=auto|wasm|damaged runs only the
-// automatic cut-out: on the GPU if there is one, on the CPU, or with a damaged GPU model that must fall back to the CPU.
+// Drives the built site in real Chrome. SHOTS=dir keeps screenshots, KIND=charm|cd runs only the keychain or the CD case,
+// AI=auto|wasm|damaged|missing runs only the
+// automatic cut-out: on the GPU if there is one, on the CPU, with a damaged GPU model that must fall back to the CPU,
+// or with no model at all.
 import { spawn } from 'node:child_process';
-import { cpSync, statSync, truncateSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import { cpSync, rmSync, statSync, truncateSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -16,7 +17,11 @@ if (process.env.AI === 'damaged') {
   cpSync('dist', site, { recursive: true });
   truncateSync(join(site, 'models/anime-seg/onnx/model_fp16.onnx'), 5_000_000);
 }
-const server = spawn('node_modules/.bin/vite', ['preview', '--outDir', site, '--port', PORT, '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+if (process.env.AI === 'missing') {
+  site = join(dir, 'site');
+  cpSync('dist', site, { recursive: true, filter: f => !f.includes('models') });
+}
+const server = spawn('node_modules/.bin/vite', ['preview', '--outDir', site, '--port', PORT, '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 let said = '';
 for (const s of [server.stdout, server.stderr]) s.on('data', d => { said += d; });
 server.on('exit', (code, signal) => { said += `\nserver ended: ${code ?? signal}`; });
@@ -36,7 +41,7 @@ try {
   for (let i = 0; ; i++) { try { await page.goto(`http://localhost:${PORT}`); break; } catch (e) { if (i > 130 || said.includes('server ended')) throw new Error(`${e.message}\n${said}`); await sleep(150); } }
   const cdp = await page.createCDPSession();
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
-  const ready = () => page.waitForFunction(() => document.querySelector('#notes li') && document.querySelector('#busy').hidden, { timeout: process.env.AI ? 90_000 : 15_000 });
+  const ready = () => page.waitForFunction(() => document.querySelector('#notes li') && document.querySelector('#busy').hidden, { timeout: 60_000 });
   const shot = async n => { if (shots) { await sleep(900); await page.screenshot({ path: join(shots, n + '.png') }); } };
   const pick = (name, v) => page.$eval(`input[name="${name}"][value="${v}"]`, e => e.click());
   const slide = (id, v) => page.$eval('#' + id, (e, v) => { e.value = v; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }, v);
@@ -61,8 +66,21 @@ try {
     await sleep(400); await ready();
   };
 
+  const calm = v => page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: v }]);
+  // Only the scene between the title and the tray, inside the focus ring: Chrome may redraw a control's edge a shade differently.
+  const look = async () => page.screenshot({ clip: { x: 360, y: 8, width: 700, height: Math.floor((await rect('#hangers')).top) - 16 }, encoding: 'base64' });
+  const rect = s => page.$eval(s, e => { const { left, top, right, bottom, width } = e.getBoundingClientRect(); return { left, top, right, bottom, width }; });
+
   await ready();
-  if (process.env.AI) {
+  if (process.env.AI === 'missing') {
+    await upload('plain.jpg', 600, 800, `x.fillStyle='#fff';x.fillRect(0,0,600,800);x.fillStyle='#2b6cb0';x.beginPath();x.ellipse(300,400,200,300,0,0,7);x.fill()`, 'image/jpeg');
+    assert.equal(await page.$eval('input[name=cut]:checked', e => e.value), 'colour', 'a plain backdrop is removed by colour instead');
+    assert.ok(await page.$eval('#error', e => !e.hidden), 'and the page says what happened');
+    assert.match(await page.$eval('#notes li', e => e.textContent), /กว้าง 8\d มม/);
+    await upload('scene.jpg', 600, 800, `const g=x.createLinearGradient(0,0,600,800);g.addColorStop(0,'#f00');g.addColorStop(1,'#00f');x.fillStyle=g;x.fillRect(0,0,600,800)`, 'image/jpeg');
+    assert.equal(await page.$eval('input[name=cut]:checked', e => e.value), 'none', 'anything else is kept whole');
+    console.log('missing: ok');
+  } else if (process.env.AI) {
     // The sample character on a busy backdrop: its own alpha is the right answer.
     const url = await page.evaluate(async svg => {
       const i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent(svg); await i.decode();
@@ -104,10 +122,6 @@ try {
     assert.ok(iou > .88, `poor cut-out: ${iou}`);
     assert.deepEqual(problems, []);
   } else if (process.env.KIND === 'charm') {
-    const calm = v => page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: v }]);
-    // Only the scene between the title and the tray, inside the focus ring: Chrome may redraw a control's edge a shade differently.
-    const look = async () => page.screenshot({ clip: { x: 300, y: 8, width: 760, height: Math.floor((await rect('#hangers')).top) - 16 }, encoding: 'base64' });
-    const rect = s => page.$eval(s, e => { const { left, top, right, bottom, width } = e.getBoundingClientRect(); return { left, top, right, bottom, width }; });
     assert.equal((await rect('#hangers')).width, 0, 'no hangers for a standy');
     await calm('reduce');
     await pick('kind', 'charm');
@@ -193,6 +207,89 @@ try {
     assert.deepEqual([...outside], [], 'everything comes from this site');
     assert.deepEqual(problems, []);
     console.log('keychain ok');
+  } else if (process.env.KIND === 'cd') {
+    const models = [];
+    page.on('request', r => /models\//.test(r.url()) && models.push(r.url()));
+    const settled = async () => { for (let i = 0, last; i < 60; i++, await sleep(200)) { const now = await look(); if (now === last) return now; last = now; } throw new Error('never comes to rest'); };
+    await calm('reduce');
+    await pick('kind', 'cd'); await sleep(400);
+    await shot('10-cd');
+    assert.equal(await page.$eval('#height', e => e.value), '50');
+    assert.ok((await rect('#title .kind')).right < 360, 'three kinds fit beside the scene');
+
+    // A tap on the case opens it and the next one shuts it; a tap on the rack only swings it.
+    const shut = await look();
+    await calm('no-preference');
+    const tap = (x, y) => page.mouse.click(x, y);
+    await tap(680, 425);
+    const open = await settled();
+    assert.ok(open !== shut, 'a tap opens the case');
+    await shot('11-cd-open');
+    await calm('reduce');
+    await pick('hanger', 'heart'); await sleep(300); await pick('hanger', 'ring'); await sleep(300);
+    assert.ok(await look() === open, 'the lid stays open while other things change');
+    await calm('no-preference');
+    await tap(760, 425);
+    assert.ok(await settled() === shut, 'the next tap shuts it');
+    await tap(632, 540); await sleep(200);
+    assert.ok(await look() !== shut, 'the rack swings it');
+    assert.ok(await settled() === shut, 'but does not open it');
+    await calm('reduce');
+
+    // The whole picture is the cover: no background removal, no gap at the edges however far it is moved.
+    await upload('wide.png', 1600, 800, `x.fillStyle='#c33';x.fillRect(0,0,1600,800);x.fillStyle='#22f';x.fillRect(0,0,40,800);x.fillStyle='#2f2';x.fillRect(1560,0,40,800);for(let i=0;i<400;i++){x.fillStyle='hsl('+i*37+' 60% 50%)';x.fillRect(100+i*97%1400,i*53%780,20,20)}`, 'image/png');
+    assert.deepEqual(models, [], 'a cover never loads the cut-out model');
+    await page.click('#tune'); await page.$eval('#make', e => { e.open = true; }); await sleep(200);
+    assert.ok((await rect('#panel')).bottom <= (await rect('#hangers')).top, 'the tray covers the panel');
+    const edges = async () => {
+      await page.click('#savePng');
+      const png = await file('wide-cover.png'); rmSync(join(dir, 'wide-cover.png'));
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 1200]);
+      return page.evaluate(async b64 => {
+        const i = new Image(); i.src = 'data:image/png;base64,' + b64; await i.decode();
+        const c = document.createElement('canvas'); c.width = c.height = 1200; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+        return [2, 1197].map(u => { const [r, g, b] = x.getImageData(u, 600, 1, 1).data; return b > 200 && r < 90 ? 'left end' : g > 200 && r < 90 ? 'right end' : 'middle'; });
+      }, png.toString('base64'));
+    };
+    assert.deepEqual(await edges(), ['middle', 'middle']);
+    await slide('coverX', 100); await sleep(200); assert.deepEqual(await edges(), ['left end', 'middle']);
+    await slide('coverX', -100); await sleep(200); assert.deepEqual(await edges(), ['middle', 'right end']);
+    const before = await look();
+    await slide('coverZoom', 220); await sleep(300);
+    assert.ok(await look() !== before, 'zoom shows on the case');
+
+    await slide('height', 60); await sleep(200);
+    await page.click('#saveSvg');
+    const paper = (await file('wide-cover.svg')).toString();
+    assert.equal(paper.match(/data:image\/png/g).length, 2, 'cover and disc');
+    assert.ok(!paper.includes('id="White"'), 'paper needs no white ink');
+    const sizes = await page.evaluate(svg => {
+      const box = document.createElement('div'); box.innerHTML = svg; document.body.append(box);
+      const s = [...box.querySelectorAll('#CutContour path')].map(p => p.getBBox().width); box.remove(); return s;
+    }, paper);
+    console.log('cover and disc, mm', JSON.stringify(sizes));
+    assert.ok(Math.abs(sizes[0] - 60 * .845) < .1, 'cover follows the case');
+    await page.click('#saveShot');
+    const picture = await file('wide-cd.png');
+    assert.equal(picture.readUInt32BE(20), 1350);
+    if (shots) writeFileSync(join(shots, 'saved-cd.png'), picture);
+    await pick('view', 'sheet'); await shot('12-cd-sheet'); await pick('view', '3d');
+    await page.click('#tune');
+
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 }); await sleep(400);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    assert.ok((await rect('#title .kind')).right <= 390 && (await rect('#hangers')).top - (await rect('#title')).bottom > 280, 'fits a phone');
+    await shot('13-cd-mobile');
+
+    // Going back to a cut shape brings its background removal back.
+    await upload('white.jpg', 600, 800, `x.fillStyle='#fff';x.fillRect(0,0,600,800);x.fillStyle='#2b6cb0';x.beginPath();x.ellipse(300,400,200,300,0,0,7);x.fill()`, 'image/jpeg');
+    await pick('kind', 'charm'); await sleep(300); await ready();
+    const note = await page.$eval('#notes li', e => e.textContent);
+    console.log('as a keychain:', note);
+    assert.match(note, /กว้าง 4\d มม/, 'the white background is cut away');
+    assert.deepEqual([...outside], [], 'everything comes from this site');
+    assert.deepEqual(problems, []);
+    console.log('cd ok');
   } else {
   await shot('1-demo');
   const still = await page.screenshot({ encoding: 'base64' });
@@ -205,8 +302,21 @@ try {
   await page.click('#tune');
   await page.$eval('#make', e => { e.open = true; });
 
+  // Even on a plain white backdrop a fresh picture goes straight to the model.
+  const hero = await page.evaluate(async svg => {
+    const i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent(svg); await i.decode();
+    const c = document.createElement('canvas'); c.width = 900; c.height = 1040;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 900, 1040); x.drawImage(i, 0, 0, 900, 1040);
+    return c.toDataURL('image/jpeg', .92);
+  }, demoSvg);
+  writeFileSync(join(dir, 'hero.jpg'), Buffer.from(hero.split(',')[1], 'base64'));
+  await (await page.$('#file')).uploadFile(join(dir, 'hero.jpg'));
+  await page.waitForFunction(() => document.documentElement.dataset.cutter && document.querySelector('#busy').hidden, { timeout: 60_000 });
+  assert.equal(await page.$eval('input[name=cut]:checked', e => e.value), 'ai');
+  console.log('first upload cut on', await page.evaluate(() => document.documentElement.dataset.cutter));
+  await shot('1d-hero');
   await upload('white.jpg', 900, 1200, `x.fillStyle='#fff';x.fillRect(0,0,900,1200);x.fillStyle='#2b6cb0';x.beginPath();x.ellipse(450,600,250,420,0,0,7);x.fill();x.fillStyle='#fff';x.fillRect(400,500,100,100)`, 'image/jpeg');
-  assert.equal(await page.$eval('input[name=cut]:checked', e => e.value), 'colour');
+  assert.equal(await page.$eval('input[name=cut]:checked', e => e.value), 'colour', 'a plain shape the model finds nothing in is cut by colour');
   await slide('height', 150);
   await pick('base', 'rounded'); await pick('thickness', '5');
   await sleep(300);
@@ -214,8 +324,17 @@ try {
   await pick('view', 'sheet');
   await shot('3-sheet');
 
+  // A file saved mid-drag, while the screen still shows a draft, is the same as one saved at rest.
+  await sleep(600);
   await page.click('#saveSvg');
   const svg = (await file('white-cut.svg')).toString();
+  rmSync(join(dir, 'white-cut.svg'));
+  await page.evaluate(() => {
+    const e = document.querySelector('#height');
+    for (const v of [90, 150]) { e.value = v; e.dispatchEvent(new Event('input')); }
+    return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => { document.querySelector('#saveSvg').click(); r(); })));
+  });
+  assert.ok((await file('white-cut.svg')).toString() === svg, 'files always hold the exact outline');
   const cut = svg.split('id="CutContour"')[1].match(/d="([^"]+)"/)[1];
   const ys = [...cut.matchAll(/[ML]([\d.-]+) ([\d.-]+)/g)].map(m => +m[2]);
   assert.ok(Math.abs(Math.max(...ys) - Math.min(...ys) - 155) < 1, 'cut path is 150 mm plus a 5 mm tab');

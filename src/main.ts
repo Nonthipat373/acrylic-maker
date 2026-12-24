@@ -5,17 +5,20 @@ import '@fontsource/anuphan/500.css';
 import '@fontsource/anuphan/600.css';
 import './style.css';
 import { demoSvg } from './demo';
-import { buildBase, buildCharm, buildStandy, hangAngle, tipAngle, type BaseShape, type Mask } from './geometry';
+import { buildBase, hangAngle, tipAngle, type BaseShape, type Mask } from './geometry';
 import { METALS, type Hanger } from './hanger';
-import { canvas, cutAi, cutColour, load, maskOf, silhouette, suggest, type CutMode } from './image';
+import { caseSize } from './cdcase';
+import { canvas, contentBox, COVER, coverOf, cutAi, cutColour, load, maskOf, secondChoice, silhouette, suggest, type Box, type CutMode } from './image';
 import type { Finish } from './finish';
 import { mainColour, papers, type Paper } from './palette';
+import { exactShape, shapeOf } from './shapes';
 import { Stage } from './stage';
-import { charmSheet, cutSheet, standySheet, type Sheet } from './svg';
+import { caseSheet, charmSheet, cutSheet, standySheet, type Sheet } from './svg';
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 const num = (id: string) => +$<HTMLInputElement>(id).value;
 const radio = (name: string) => document.querySelector<HTMLInputElement>(`input[name=${name}]:checked`)!.value;
+const slide = (id: string, v: number) => { const e = $<HTMLInputElement>(id); e.value = `${v}`; e.dispatchEvent(new Event('show')); };
 const setRadio = (name: string, v: string) => { document.querySelector<HTMLInputElement>(`input[name="${name}"][value="${v}"]`)!.checked = true; };
 
 const stage = new Stage($<HTMLCanvasElement>('view'));
@@ -26,7 +29,10 @@ let mask: Mask;
 let sheets: Paper[] = [];
 let made: Sheet | null = null;
 let main = '#f0c25a';
-const charm = () => radio('kind') === 'charm';
+type Kind = 'standy' | 'charm' | 'cd';
+let kind: Kind = 'standy';
+let box: Box;                          // part of the picture that goes on a CD cover
+let cover: HTMLCanvasElement;
 let fileName = 'standy';
 let job = 0;
 let aiResult: HTMLCanvasElement | null = null;
@@ -51,7 +57,10 @@ async function open(blob: Blob, name: string, sample = false) {
     return;
   }
   if (id !== job) return;
-  source = next; aiResult = null;
+  source = next; aiResult = done = pending = null;
+  box = contentBox(source);
+  // Faces sit high in tall pictures, so a cover starts there rather than in the middle.
+  slide('coverZoom', 100); slide('coverX', 0); slide('coverY', !box.clear && box.h > box.w * 1.15 ? -60 : 0);
   if (!sample) {
     $('uploadText').textContent = 'เปลี่ยนรูป';
     $('uploadText').dataset.name = name;
@@ -61,51 +70,55 @@ async function open(blob: Blob, name: string, sample = false) {
   await separate(true);
 }
 
+/** Which way `art` was cut, and the one being worked on. */
+let done: CutMode | null = null, pending: CutMode | null = null;
+
+async function cut(mode: CutMode, id: number): Promise<HTMLCanvasElement> {
+  if (mode === 'none') return source;
+  if (mode === 'colour') {
+    busy('กำลังลบสีพื้น');
+    await paint();
+    return cutColour(source, num('tolerance'));
+  }
+  busy('กำลังเตรียมตัดพื้นหลัง');
+  const from = source, result = aiResult ?? await cutAi(from, p => {
+    if (id === job) busy(p < 100 ? `กำลังโหลดตัวช่วยตัดพื้นหลัง ${Math.round(p)}%` : 'กำลังตัดพื้นหลัง รอสักครู่');
+  });
+  if (from === source) aiResult = result;
+  return result;
+}
+
 async function separate(fresh = false) {
   const id = ++job;
-  const mode = radio('cut') as CutMode;
-  $('tolRow').hidden = mode !== 'colour';
-  $('aiHint').hidden = mode !== 'ai';
+  let mode = kind === 'cd' ? 'none' : radio('cut') as CutMode, next: HTMLCanvasElement, nextMask: Mask;   // a cover uses the whole picture
   error(null);
-  let next = source;
-  try {
-    if (mode === 'colour') {
-      busy('กำลังลบสีพื้น');
-      await paint();
+  for (;;) {
+    pending = mode;
+    if (kind !== 'cd') setRadio('cut', mode);
+    $('tolRow').hidden = mode !== 'colour';
+    $('aiHint').hidden = mode !== 'ai';
+    try { next = await cut(mode, id); }
+    catch (e) {
       if (id !== job) return;
-      next = cutColour(source, num('tolerance'));
-    } else if (mode === 'ai') {
-      busy('กำลังเตรียมตัดพื้นหลัง');
-      next = aiResult ?? await cutAi(source, p => {
-        if (id === job) busy(p < 100 ? `กำลังโหลดตัวช่วยตัดพื้นหลัง ${Math.round(p)}%` : 'กำลังตัดพื้นหลัง รอสักครู่');
-      });
-      if (id !== job) return;
-      aiResult = next;
+      console.error(e);
+      error('ตัดอัตโนมัติไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วเลือก "ตัดอัตโนมัติ" อีกครั้ง หรือใช้ "ลบสีพื้น"');
+      mode = mode === 'ai' ? secondChoice(source) : 'none';
+      continue;
     }
-  } catch (e) {
     if (id !== job) return;
-    console.error(e);
-    error('ตัดอัตโนมัติไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วเลือก "ตัดอัตโนมัติ" อีกครั้ง หรือใช้ "ลบสีพื้น"');
-    setRadio('cut', 'none');
-    $('aiHint').hidden = true;
+    nextMask = maskOf(next);
+    // A first cut that leaves next to nothing is no use: try the next best, then keep the picture as it came.
+    if (!fresh || mode === 'none' || nextMask.data.reduce((n, v) => n + v, 0) > nextMask.data.length * .005) break;
+    mode = mode === 'ai' ? secondChoice(source) : 'none';
   }
   busy(null);
-  let nextMask = maskOf(next);
-  if (fresh && mode !== 'none' && !nextMask.data.includes(1)) {
-    // The automatic choice erased everything, so keep the picture as it came.
-    setRadio('cut', 'none');
-    $('tolRow').hidden = $('aiHint').hidden = true;
-    next = source;
-    nextMask = maskOf(next);
-  }
+  done = mode; pending = null;
   art = next;
   mask = nextMask;
+  URL.revokeObjectURL(artUrl);
+  artUrl = '';
   stage.setArt(art);
   mixPapers(fresh);
-  const blob = await new Promise<Blob | null>(r => art.toBlob(r));
-  if (id !== job) return;
-  URL.revokeObjectURL(artUrl);
-  artUrl = blob ? URL.createObjectURL(blob) : '';
   rebuild();
   if (fresh) stage.dropIn();
 }
@@ -173,9 +186,10 @@ function schedule() {
   requestAnimationFrame(() => { queued = false; rebuild(); });
 }
 
-function rebuild() {
+/** `exact` waits for the final outline; otherwise a draft may stand in for a moment. */
+function rebuild(exact = false) {
   if (!mask) return;
-  const notes = charm() ? makeCharm() : makeStandy();
+  const notes = { standy: makeStandy, charm: makeCharm, cd: makeCd }[kind](exact);
   for (const id of ['saveSvg', 'savePng', 'saveShot']) $<HTMLButtonElement>(id).disabled = !notes;
   if (!notes || !made) {
     made = null;
@@ -186,9 +200,8 @@ function rebuild() {
   }
   if ($('error').textContent?.startsWith('ไม่เหลือ')) error(null);
   drawSheet();
-  const { piece } = made, dpi = art.width / piece.art.w * 25.4;
+  const dpi = (kind === 'cd' ? cropped : art.width) / made.prints[0].w * 25.4;
   if (dpi < 150) notes.push([`รูปละเอียดแค่ ${dpi.toFixed(0)} dpi พิมพ์แล้วอาจแตก ใช้รูปใหญ่ขึ้นหรือลดขนาด`, true]);
-  if (piece.bridged) notes.push(['รูปมีหลายชิ้นแยกกัน จึงเชื่อมด้วยอะคริลิกใสให้เป็นแผ่นเดียว', false]);
   $('notes').replaceChildren(...notes.map(([text, warn]) => {
     const li = document.createElement('li');
     li.textContent = text; li.classList.toggle('warn', warn);
@@ -197,9 +210,10 @@ function rebuild() {
 }
 
 type Notes = [text: string, warn: boolean][];
-function makeStandy(): Notes | null {
+const BRIDGED: Notes[0] = ['รูปมีหลายชิ้นแยกกัน จึงเชื่อมด้วยอะคริลิกใสให้เป็นแผ่นเดียว', false];
+function makeStandy(exact: boolean): Notes | null {
   const t = +radio('thickness');
-  const s = buildStandy(mask, { height: num('height'), margin: num('margin'), thickness: t, tabWidth: num('tabWidth'), tabShift: num('tabShift') / 100 });
+  const s = (exact ? exactShape : shapeOf)('standy', mask, { height: num('height'), margin: num('margin'), thickness: t, tabWidth: num('tabWidth'), tabShift: num('tabShift') / 100 }, rebuild);
   if (!s) return null;
   const b = buildBase(radio('base') as BaseShape, num('baseSize'), s.tabWidth, t);
   made = standySheet(s, b, t);
@@ -207,22 +221,48 @@ function makeStandy(): Notes | null {
   const list: Notes = [[`ตัวสูง ${s.height.toFixed(0)} มม. กว้าง ${s.width.toFixed(0)} มม. ช่องเสียบ ${b.slotW.toFixed(2)} × ${b.slotD.toFixed(2)} มม.`, false]];
   if (tipAngle(s, b, t) < 10) list.push(['ล้มง่าย เพิ่มความกว้างฐานหรือลดความสูง', true]);
   if (b.w > num('baseSize') + .01) list.push([`ขยายฐานเป็น ${b.w.toFixed(0)} มม. ให้พอดีกับเดือย`, false]);
+  if (s.bridged) list.push(BRIDGED);
   return list;
 }
-function makeCharm(): Notes | null {
-  const c = buildCharm(mask, { size: num('height'), margin: num('margin'), holeShift: num('holeShift') / 100 });
+function makeCharm(exact: boolean): Notes | null {
+  const c = (exact ? exactShape : shapeOf)('charm', mask, { size: num('height'), margin: num('margin'), holeShift: num('holeShift') / 100 }, rebuild);
   if (!c) return null;
   made = charmSheet(c);
   stage.buildCharm(c, +radio('thickness'), radio('hanger') as Hanger);
   const lean = Math.abs(hangAngle(c));
   const list: Notes = [[`สูง ${c.height.toFixed(0)} มม. กว้าง ${c.width.toFixed(0)} มม. รวมหู รูห้อย ${(c.hole * 2).toFixed(1)} มม.`, false]];
   if (lean > 6) list.push([`ห้อยแล้วเอียงราว ${lean.toFixed(0)} องศา เลื่อนรูกลับมาที่ 0% ถ้าอยากให้ตรง`, true]);
+  if (c.bridged) list.push(BRIDGED);
   return list;
+}
+let cropped = 0;                       // picture pixels across the cover
+let coverIs = '', coverFrom: HTMLCanvasElement;
+function makeCd(): Notes {
+  const width = num('height'), size = caseSize(width);
+  const place = [num('coverZoom') / 100, num('coverX') / 100, num('coverY') / 100] as const, colours = [sheets[2].paper, sheets[1].paper];
+  if (coverFrom !== source || coverIs !== `${place} ${colours}`) {
+    const r = coverOf(source, box, ...place, colours);
+    coverFrom = source; coverIs = `${place} ${colours}`;
+    cover = r.cover;
+    cropped = COVER / r.scale;
+    stage.setCover(cover, colours[1]);
+  }
+  made = caseSheet(width);
+  stage.buildCd(width, radio('hanger') as Hanger);
+  return [
+    [`กล่องกว้าง ${width} มม. สูง ${size.height.toFixed(0)} มม. ปก ${size.cover.toFixed(1)} × ${size.cover.toFixed(1)} มม.`, false],
+    ['กล่องเปล่าแต่ละร้านไม่เท่ากัน วัดของจริงแล้วปรับความกว้างกล่องให้ตรงก่อนพิมพ์', false],
+  ];
 }
 
 function drawSheet() {
   if (!made || $('sheet').hidden) return;
-  $('sheet').innerHTML = cutSheet(made, artUrl, artUrl);
+  if (kind !== 'cd' && !artUrl) {
+    // Packing a big picture takes a while, so it waits until someone looks at the sheet.
+    const from = art;
+    from.toBlob(b => { if (b && from === art && !artUrl) { artUrl = URL.createObjectURL(b); drawSheet(); } });
+  }
+  $('sheet').innerHTML = kind === 'cd' ? cutSheet(made, cover.toDataURL('image/png')) : cutSheet(made, artUrl, artUrl);
   const svg = $('sheet').querySelector('svg')!;
   // Artwork shows above the translucent sheet on screen; the exported file is untouched.
   svg.prepend(svg.querySelector('#CutContour')!);
@@ -246,12 +286,13 @@ function save(blob: Blob | null, suffix: string) {
 }
 
 $('saveSvg').onclick = () => {
+  rebuild(true);
   if (!made) return;
-  const svg = cutSheet(made, art.toDataURL('image/png'), silhouette(art).toDataURL('image/png'));
-  save(new Blob([svg], { type: 'image/svg+xml' }), 'cut.svg');
+  const svg = kind === 'cd' ? cutSheet(made, cover.toDataURL('image/png')) : cutSheet(made, art.toDataURL('image/png'), silhouette(art).toDataURL('image/png'));
+  save(new Blob([svg], { type: 'image/svg+xml' }), kind === 'cd' ? 'cover.svg' : 'cut.svg');
 };
-$('savePng').onclick = () => art.toBlob(b => save(b, 'art.png'));
-$('saveShot').onclick = async () => save(await stage.shot(), charm() ? 'keychain.png' : 'standy.png');
+$('savePng').onclick = () => kind === 'cd' ? cover.toBlob(b => save(b, 'cover.png')) : art.toBlob(b => save(b, 'art.png'));
+$('saveShot').onclick = async () => save(await stage.shot(), { standy: 'standy.png', charm: 'keychain.png', cd: 'cd.png' }[kind]);
 
 for (const r of document.querySelectorAll<HTMLInputElement>('input[type=range]')) {
   const show = () => { r.parentElement!.querySelector('output')!.textContent = [r.value, r.dataset.unit].filter(Boolean).join(' '); };
@@ -274,17 +315,20 @@ document.querySelectorAll('input[name=metal]').forEach(r => r.addEventListener('
 document.querySelectorAll('input[name=hanger]').forEach(r => r.addEventListener('change', () => { useMetal(); rebuild(); stage.dropIn(); }));
 
 // Each kind remembers its own size: a good standy is twice as tall as a good charm.
-const SIZES = { standy: { min: 40, max: 250, value: 120 }, charm: { min: 30, max: 100, value: 60 } };
+const SIZES = { standy: { min: 40, max: 250, value: 120 }, charm: { min: 30, max: 100, value: 60 }, cd: { min: 35, max: 80, value: 50 } };
 document.querySelectorAll('input[name=kind]').forEach(r => r.addEventListener('change', () => {
-  const now = charm() ? 'charm' : 'standy', size = $<HTMLInputElement>('height');
-  SIZES[now === 'charm' ? 'standy' : 'charm'].value = +size.value;
-  const { min, max, value } = SIZES[now];
+  const was = kind, size = $<HTMLInputElement>('height');
+  kind = radio('kind') as Kind;
+  SIZES[was].value = +size.value;
+  const { min, max, value } = SIZES[kind];
   size.min = `${min}`; size.max = `${max}`; size.value = `${value}`;
   size.dispatchEvent(new Event('show'));
-  $('app').dataset.kind = now;
+  $('app').dataset.kind = kind;
   fit();
   rebuild();
   stage.dropIn();
+  // A picture that arrived as a cover has not been cut yet.
+  if (kind !== 'cd' && (pending ?? done) !== radio('cut')) void separate(true);
 }));
 document.querySelectorAll('input[name=thickness],input[name=base]').forEach(r => r.addEventListener('change', schedule));
 document.querySelectorAll('input[name=view]').forEach(r => r.addEventListener('change', () => {

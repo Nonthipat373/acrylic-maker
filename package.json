@@ -9,9 +9,10 @@
     "preview": "vite preview",
     "test": "vitest run",
     "e2e": "node test/e2e.mjs",
-    "verify": "npm test && npm run build && npm run e2e && npm run e2e:charm && npm run e2e:auto",
+    "verify": "npm test && npm run build && npm run e2e && npm run e2e:charm && npm run e2e:cd && npm run e2e:auto",
     "e2e:charm": "KIND=charm node test/e2e.mjs",
-    "e2e:auto": "AI=auto node test/e2e.mjs && AI=wasm node test/e2e.mjs && AI=damaged node test/e2e.mjs"
+    "e2e:cd": "KIND=cd node test/e2e.mjs",
+    "e2e:auto": "AI=auto node test/e2e.mjs && AI=wasm node test/e2e.mjs && AI=damaged node test/e2e.mjs && AI=missing node test/e2e.mjs"
   },
   "dependencies": {
     "@fontsource/anuphan": "^5.3.1",

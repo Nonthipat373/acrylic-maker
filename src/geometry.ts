@@ -34,36 +34,35 @@ export interface Charm extends Piece { hole: number }
 /** 3.5 mm takes any common jump ring; 2.5 mm of acrylic around it does not snap. */
 export const HOLE = 1.75, EAR = 4.25;
 
-const FAR = 1e12;
-
-/** Exact squared distance to the nearest set pixel (Felzenszwalb & Huttenlocher). */
-export function distanceSq(on: Uint8Array, w: number, h: number): Float64Array {
-  const out = new Float64Array(w * h);
-  for (let i = 0; i < out.length; i++) out[i] = on[i] ? 0 : FAR;
-  const n = Math.max(w, h);
-  const f = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
-  const pass = (start: number, step: number, len: number) => {
-    for (let q = 0; q < len; q++) f[q] = out[start + q * step];
-    let k = 0;
-    v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
-    for (let q = 1; q < len; q++) {
-      let s: number;
-      do {
-        const p = v[k];
-        s = (f[q] + q * q - f[p] - p * p) / (2 * (q - p));
-      } while (s <= z[k] && --k >= 0);
-      k++;
-      v[k] = q; z[k] = s; z[k + 1] = Infinity;
+/** Everything within `r` of a set pixel. Exact, and linear: columns first, then rows as overlapping spans. */
+export function dilate(on: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  const r2 = r * r, far = Math.floor(r) + 1;
+  // How far a set pixel reaches sideways, seen from `g` rows away.
+  const reach = new Int32Array(far + 1).fill(-1);
+  for (let g = 0; g < far; g++) {
+    let s = Math.floor(Math.sqrt(r2 - g * g));
+    while ((s + 1) ** 2 + g * g <= r2) s++;
+    while (s * s + g * g > r2) s--;
+    reach[g] = s;
+  }
+  const gap = new Uint16Array(w * h);           // rows to the nearest set pixel in the same column
+  for (let x = 0; x < w; x++) gap[x] = on[x] ? 0 : far;
+  for (let i = w; i < gap.length; i++) { const g = gap[i - w]; gap[i] = on[i] ? 0 : g < far ? g + 1 : far; }
+  for (let i = gap.length - w - 1; i >= 0; i--) { const g = gap[i + w] + 1; if (g < gap[i]) gap[i] = g; }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0, to = -1; x < w; x++) {
+      const e = x + reach[gap[row + x]];
+      if (e >= x && e > to) to = e;
+      if (x <= to) out[row + x] = 1;
     }
-    k = 0;
-    for (let q = 0; q < len; q++) {
-      while (z[k + 1] < q) k++;
-      const d = q - v[k];
-      out[start + q * step] = d * d + f[v[k]];
+    for (let x = w - 1, to = w; x >= 0; x--) {
+      const e = x - reach[gap[row + x]];
+      if (e <= x && e < to) to = e;
+      if (x >= to) out[row + x] = 1;
     }
-  };
-  for (let x = 0; x < w; x++) pass(x, w, h);
-  for (let y = 0; y < h; y++) pass(y * w, 1, w);
+  }
   return out;
 }
 
@@ -92,35 +91,57 @@ export function components(on: Uint8Array, w: number, h: number) {
   return { labels, sizes };
 }
 
-/** Grow by `grow` px, then shrink back by `shrink` px. Joins gaps and rounds inner corners. */
-function closeMask(on: Uint8Array, w: number, h: number, grow: number, shrink: number): Uint8Array {
-  const d = distanceSq(on, w, h);
-  const outside = new Uint8Array(w * h);
-  for (let i = 0; i < d.length; i++) outside[i] = d[i] > grow * grow ? 1 : 0;
-  const e = distanceSq(outside, w, h);
-  const out = new Uint8Array(w * h);
-  for (let i = 0; i < e.length; i++) out[i] = e[i] > shrink * shrink ? 1 : 0;
-  return out;
+/** Whether everything set hangs together (4-connected). Joins the runs of each row to those above. */
+export function inOnePiece(on: Uint8Array, w: number, h: number): boolean {
+  const root: number[] = [];
+  const find = (a: number) => { while (root[a] !== a) a = root[a] = root[root[a]]; return a; };
+  let above: number[] = [], pieces = 0;         // [from, to, id] of every run in the row above
+  for (let y = 0; y < h; y++) {
+    const row = on.subarray(y * w, y * w + w), runs: number[] = [];
+    for (let a = row.indexOf(1), k = 0; a >= 0;) {
+      let b = row.indexOf(0, a);
+      if (b < 0) b = w;
+      const id = root.length;
+      root.push(id); pieces++;
+      while (k < above.length && above[k + 1] <= a) k += 3;
+      for (let m = k; m < above.length && above[m] < b; m += 3) {
+        const p = find(above[m + 2]), q = find(id);
+        if (p !== q) { root[q] = p; pieces--; }
+      }
+      runs.push(a, b, id);
+      a = b < w ? row.indexOf(1, b) : -1;
+    }
+    above = runs;
+  }
+  return pieces <= 1;
 }
 
-function blur(src: Float32Array, w: number, h: number, r: number): Float32Array {
-  let a = src;
-  const run = (w1: number, h1: number, dx: number, dy: number) => {
-    const b = new Float32Array(a.length);
-    for (let j = 0; j < h1; j++) {
-      const at = (i: number) => a[j * dy + Math.min(w1 - 1, Math.max(0, i)) * dx];
-      let sum = 0;
-      for (let i = -r; i <= r; i++) sum += at(i);
-      for (let i = 0; i < w1; i++) {
-        b[j * dy + i * dx] = sum / (2 * r + 1);
-        sum += at(i + r + 1) - at(i - r);
+const flip = (on: Uint8Array) => { for (let i = 0; i < on.length; i++) on[i] ^= 1; return on; };
+/** Grow by `grow` px, then shrink back by `shrink` px. Joins gaps and rounds inner corners. */
+const closeMask = (on: Uint8Array, w: number, h: number, grow: number, shrink: number) =>
+  flip(dilate(flip(dilate(on, w, h, grow)), w, h, shrink));
+
+/** Two 5 px box blurs each way, in whole numbers from 0 to 625. The border must be empty. */
+function soften(on: Uint8Array, w: number, h: number): Uint16Array {
+  const a = new Uint16Array(w * h), b = new Uint16Array(w * h);
+  const across = (src: Uint8Array | Uint16Array, to: Uint16Array) => {
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 2, sum = src[row] + src[row + 1] + src[row + 2] + src[row + 3]; x < w - 2; x++) {
+        sum += src[row + x + 2];
+        to[row + x] = sum;
+        sum -= src[row + x - 2];
       }
     }
-    a = b;
   };
-  for (let n = 0; n < 2; n++) { run(w, h, 1, w); run(h, w, w, 1); }
-  return a;
+  const down = (src: Uint16Array, to: Uint16Array) => {
+    to.fill(0, 0, 3 * w);
+    for (let i = 2 * w; i < (h - 2) * w; i++) to[i] = to[i - w] + src[i + 2 * w] - (i >= 3 * w ? src[i - 3 * w] : 0);
+  };
+  across(on, a); across(a, b); down(b, a); down(a, b);
+  return b;
 }
+const HALF = 312.5;
 
 export function area(p: Pt[]): number {
   let s = 0;
@@ -138,15 +159,15 @@ function centroidOf(p: Pt[]): Pt {
   return [x / a, y / a];
 }
 
-/** Marching squares at 0.5; returns the loop enclosing the largest area. */
-export function largestContour(f: Float32Array, w: number, h: number): Pt[] {
+/** Marching squares at half height; returns the loop enclosing the largest area. */
+function largestContour(f: Uint16Array, w: number, h: number): Pt[] {
   // Every cell edge has an id: horizontal edges are even, vertical edges odd.
   const next = new Map<number, number>();
   const H = (x: number, y: number) => (y * w + x) * 2;
   const V = (x: number, y: number) => (y * w + x) * 2 + 1;
-  for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
-    const i = y * w + x;
-    const c = (f[i] > .5 ? 1 : 0) | (f[i + 1] > .5 ? 2 : 0) | (f[i + w + 1] > .5 ? 4 : 0) | (f[i + w] > .5 ? 8 : 0);
+  for (let y = 0; y < h - 1; y++) for (let x = 0, i = y * w, c = 0; x < w - 1; x++, i++) {
+    // The right side of one cell is the left side of the next.
+    c = (x ? (c & 2) >> 1 | (c & 4) << 1 : 0) | (f[i + 1] > HALF ? 2 : 0) | (f[i + w + 1] > HALF ? 4 : 0);
     if (c === 0 || c === 15) continue;
     const T = H(x, y), B = H(x, y + 1), L = V(x, y), R = V(x + 1, y);
     // Directed so the inside is always on the same hand.
@@ -169,7 +190,7 @@ export function largestContour(f: Float32Array, w: number, h: number): Pt[] {
   }
   const point = (id: number): Pt => {
     const i = id >> 1, x = i % w, y = (i - x) / w, j = id & 1 ? i + w : i + 1;
-    const t = (.5 - f[i]) / (f[j] - f[i]);
+    const t = (HALF - f[i]) / (f[j] - f[i]);
     return id & 1 ? [x, y + t] : [x + t, y];
   };
   let best: Pt[] = [], bestArea = 0;
@@ -208,43 +229,62 @@ export function simplify(p: Pt[], eps: number): Pt[] {
   return p.filter((_, i) => keep[i]);
 }
 
-/** Artwork mask to one solid blob with its margin, on a padded pixel grid. */
-function solid(src: Mask, o: { size: number; margin: number }, longest: boolean, extra = 0) {
-  // Drop dust so one stray pixel cannot stretch the outline.
-  const { labels, sizes } = components(src.data, src.w, src.h);
-  const floor = Math.max(...sizes) * .001;
-  let x0 = src.w, x1 = -1, y0 = src.h, y1 = -1;
-  const clean = new Uint8Array(src.data.length);
-  for (let i = 0; i < clean.length; i++) {
-    if (!labels[i] || sizes[labels[i]] < floor) continue;
-    clean[i] = 1;
-    const x = i % src.w, y = (i - x) / src.w;
-    if (x < x0) x0 = x; if (x > x1) x1 = x;
-    if (y < y0) y0 = y; if (y > y1) y1 = y;
+interface Art { data: Uint8Array; w: number; x0: number; y0: number; bw: number; bh: number; pixel: number }
+/** Artwork without dust, in pixels `pixel` times as big as the mask's. Kept, because every slider step needs it again. */
+const cleaned = new WeakMap<Mask, (Art | null)[]>();
+function clean(src: Mask, pixel: number): Art | null {
+  let kept = cleaned.get(src);
+  if (!kept) cleaned.set(src, kept = []);
+  if (kept[pixel] !== undefined) return kept[pixel];
+  let data = src.data, w = src.w, h = src.h;
+  if (pixel === 1) {
+    // Drop dust so one stray pixel cannot stretch the outline.
+    const { labels, sizes } = components(data, w, h), floor = Math.max(...sizes) * .001;
+    data = data.map((_, i) => labels[i] && sizes[labels[i]] >= floor ? 1 : 0);
+  } else {
+    const fine = clean(src, 1);
+    if (!fine) return kept[pixel] = null;
+    w = Math.ceil(src.w / pixel); h = Math.ceil(src.h / pixel);
+    data = new Uint8Array(w * h);
+    for (let y = 0, i = 0; y < src.h; y++) for (let x = 0; x < src.w; x++, i++) if (fine.data[i]) data[Math.floor(y / pixel) * w + Math.floor(x / pixel)] = 1;
   }
-  if (x1 < 0) return null;
+  let x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    const row = data.subarray(y * w, y * w + w), a = row.indexOf(1);
+    if (a < 0) continue;
+    x0 = Math.min(x0, a); x1 = Math.max(x1, row.lastIndexOf(1));
+    y0 = Math.min(y0, y); y1 = y;
+  }
+  return kept[pixel] = x1 < 0 ? null : { data, w, x0, y0, bw: x1 - x0 + 1, bh: y1 - y0 + 1, pixel };
+}
 
-  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-  const mm = Math.max(1, o.size - 2 * o.margin) / (longest ? Math.max(bw, bh) : bh); // mm per mask pixel
+/** Artwork mask to one solid blob with its margin, on a padded pixel grid with `extra` mm of room on top. */
+function solid(src: Mask, o: { size: number; margin: number }, longest: boolean, draft: boolean, extra = 0) {
+  const full = clean(src, 1);
+  if (!full) return null;
+  const inner = Math.max(1, o.size - 2 * o.margin), side = longest ? Math.max(full.bw, full.bh) : full.bh;
+  // Pixels under 0.04 mm only cost time: a small piece with a wide margin would need millions. A draft makes do with 0.2 mm.
+  const { data, w: aw, x0, y0, bw, bh, pixel } = clean(src, Math.max(1, draft ? Math.ceil(.2 / (inner / side)) : Math.floor(.04 / (inner / side))))!;
+  const mm = inner / side * pixel;              // mm per grid pixel
   const margin = o.margin / mm;
   const limit = Math.hypot(bw, bh);
 
-  let grid!: Uint8Array, on!: Uint8Array, w = 0, h = 0, pad = 0, bridged = false;
+  let grid!: Uint8Array, on!: Uint8Array, w = 0, h = 0, pad = 0, top = 0, bridged = false;
   for (let r = 2.5 / mm; ; r *= 1.5) {
-    pad = Math.ceil(margin + r + extra / mm) + 4;
-    w = bw + 2 * pad; h = bh + 2 * pad;
+    pad = Math.ceil(margin + r) + 4;
+    top = pad + Math.ceil(extra / mm);
+    w = bw + 2 * pad; h = bh + pad + top;
     grid = new Uint8Array(w * h);
-    for (let y = 0; y < bh; y++) grid.set(clean.subarray((y + y0) * src.w + x0, (y + y0) * src.w + x1 + 1), (y + pad) * w + pad);
+    for (let y = 0; y < bh; y++) grid.set(data.subarray((y + y0) * aw + x0, (y + y0) * aw + x0 + bw), (y + top) * w + pad);
     on = closeMask(grid, w, h, margin + r, r);
-    if (components(on, w, h).sizes.length <= 2 || r > limit) break;
+    if (inOnePiece(on, w, h) || r > limit) break;
     bridged = true;
   }
 
   let left = w, right = -1, bottom = 0, sx = 0, n = 0;
-  for (let i = 0; i < on.length; i++) if (on[i]) {
-    const x = i % w;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (on[i]) {
     if (x < left) left = x; if (x > right) right = x;
-    bottom = (i - x) / w; sx += x; n++;
+    bottom = y; sx += x; n++;
   }
   /** Where something `size` px wide goes: at the centre of mass, or `shift` of the way to an edge. */
   const place = (size: number, shift: number) => {
@@ -253,7 +293,7 @@ function solid(src: Mask, o: { size: number; margin: number }, longest: boolean,
     return Math.min(hi, Math.max(lo, com + shift * Math.max(0, shift < 0 ? com - lo : hi - com)));
   };
   /** Rect of the source image when grid point (ox, oy) becomes the origin. */
-  const art = (ox: number, oy: number) => ({ x: (pad - x0 - .5 - ox) * mm, y: (oy - (pad - y0 - .5)) * mm, w: src.w * mm, h: src.h * mm });
+  const art = (ox: number, oy: number) => ({ x: (pad - x0 - .5 - ox) * mm, y: (oy - (top - y0 - .5)) * mm, w: src.w / pixel * mm, h: src.h / pixel * mm });
   return { grid, on, w, h, mm, left, right, bottom, bridged, place, art };
 }
 
@@ -263,8 +303,8 @@ const extent = (p: Pt[], axis: 0 | 1) => {
 };
 
 /** Artwork with a round, drilled ear on top. */
-export function buildCharm(src: Mask, o: CharmOptions): Charm | null {
-  const g = solid(src, o, true, 12);
+export function buildCharm(src: Mask, o: CharmOptions, draft = false): Charm | null {
+  const g = solid(src, o, true, draft, 12);
   if (!g) return null;
   const { on, w, h, mm } = g;
   const cx = Math.round(g.place(2 * EAR / mm, o.holeShift) - .5);
@@ -273,14 +313,19 @@ export function buildCharm(src: Mask, o: CharmOptions): Charm | null {
   while (cy < h && !on[cy * w + cx]) cy++;
   if (cy === h) return null;
   cy = Math.round(cy - .5 / mm);
-  const toArt = distanceSq(g.grid, w, h), clear = ((HOLE + 1.5) / mm) ** 2;
-  while (cy > EAR / mm + 3 && toArt[cy * w + cx] < clear) cy--;
+  const drill = (HOLE + 1.5) / mm, d = Math.ceil(drill);
+  const hitsArt = (cy: number) => {
+    for (let y = Math.min(h - 1, cy + d); y >= Math.max(0, cy - d); y--) for (let x = Math.max(0, cx - d); x <= Math.min(w - 1, cx + d); x++)
+      if (g.grid[y * w + x] && (x - cx) ** 2 + (y - cy) ** 2 < drill * drill) return true;
+    return false;
+  };
+  while (cy > EAR / mm + 3 && hitsArt(cy)) cy--;
   const ear = EAR / mm;
   for (let y = Math.floor(cy - ear); y <= cy + ear; y++) for (let x = Math.floor(cx - ear); x <= cx + ear; x++)
     if ((x - cx) ** 2 + (y - cy) ** 2 <= ear * ear) on[y * w + x] = 1;
   const joined = closeMask(on, w, h, 2 / mm, 2 / mm);   // rounds the corners where the ear meets the body
 
-  const px = largestContour(blur(Float32Array.from(joined), w, h, 2), w, h);
+  const px = largestContour(soften(joined, w, h), w, h);
   if (px.length < 8) return null;
   const ring: Pt[] = px.map(([x, y]) => [(x - cx) * mm, (cy - y) * mm]);
   if (area(ring) < 0) ring.reverse();
@@ -291,8 +336,8 @@ export function buildCharm(src: Mask, o: CharmOptions): Charm | null {
 /** Degrees a charm leans when it hangs from its hole. Positive turns it counter-clockwise. */
 export const hangAngle = (c: Charm) => Math.atan2(-c.centroid[0], -c.centroid[1]) * 180 / Math.PI;
 
-export function buildStandy(src: Mask, o: StandyOptions): Standy | null {
-  const g = solid(src, { size: o.height, margin: o.margin }, false);
+export function buildStandy(src: Mask, o: StandyOptions, draft = false): Standy | null {
+  const g = solid(src, { size: o.height, margin: o.margin }, false, draft);
   if (!g) return null;
   const { on, w, h, mm, left, right, bottom, bridged } = g;
 
@@ -304,8 +349,7 @@ export function buildStandy(src: Mask, o: StandyOptions): Standy | null {
   const a = Math.max(left, Math.round(cx - foot / 2)), b = Math.min(right, Math.round(cx + foot / 2) - 1);
   for (let x = a; x <= b; x++) for (let y = bottom; y >= 0 && !on[y * w + x]; y--) on[y * w + x] = 1;
 
-  const soft = blur(Float32Array.from(on), w, h, 2);
-  const px = largestContour(soft, w, h);
+  const px = largestContour(soften(on, w, h), w, h);
   if (px.length < 8) return null;
 
   let floorY = -Infinity;
@@ -329,6 +373,14 @@ export function buildStandy(src: Mask, o: StandyOptions): Standy | null {
     centroid: centroidOf(body), bridged,
   };
 }
+
+export interface Kinds {
+  standy: { options: StandyOptions; shape: Standy };
+  charm: { options: CharmOptions; shape: Charm };
+}
+/** A draft is several times quicker and up to a few tenths of a millimetre off: fine on screen, never for a file. */
+export const build = <K extends keyof Kinds>(kind: K, src: Mask, o: Kinds[K]['options'], draft = false) =>
+  (kind === 'charm' ? buildCharm(src, o as CharmOptions, draft) : buildStandy(src, o as StandyOptions, draft)) as Kinds[K]['shape'] | null;
 
 export type BaseShape = 'circle' | 'rounded';
 export interface Base { shape: BaseShape; w: number; d: number; r: number; slotW: number; slotD: number }
