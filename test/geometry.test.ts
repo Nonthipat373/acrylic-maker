@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { area, borderColour, buildBase, buildStandy, distanceSq, floodBackground, tipAngle, type Mask, type Pt } from '../src/geometry';
-import { cutSheet } from '../src/svg';
+import { area, borderColour, buildBase, buildCharm, buildStandy, distanceSq, hangAngle, HOLE, floodBackground, tipAngle, type Mask, type Pt } from '../src/geometry';
+import { charmSheet, cutSheet, standySheet } from '../src/svg';
 
 const mask = (w: number, h: number, f: (x: number, y: number) => boolean): Mask =>
   ({ w, h, data: Uint8Array.from({ length: w * h }, (_, i) => +f(i % w, Math.floor(i / w))) });
@@ -35,16 +35,17 @@ describe('distanceSq', () => {
   });
 });
 
+const shapes: Record<string, Mask> = {
+  blob,
+  'two separate pieces': mask(300, 400, (x, y) => (x > 20 && x < 100 && y > 50 && y < 380) || (x > 200 && x < 280 && y > 20 && y < 200)),
+  'legs apart': mask(300, 400, (x, y) => (y < 200 && x > 40 && x < 260) || (y < 390 && ((x > 40 && x < 80) || (x > 220 && x < 260)))),
+  'thin pole': mask(300, 400, (x, y) => x > 145 && x < 152 && y > 10 && y < 390),
+  'fills the frame': mask(200, 300, () => true),
+  ring: mask(300, 300, (x, y) => { const r = Math.hypot(x - 150, y - 150); return r > 90 && r < 120; }),
+  'wide and low': mask(800, 60, () => true),
+};
+
 describe('buildStandy', () => {
-  const shapes: Record<string, Mask> = {
-    blob,
-    'two separate pieces': mask(300, 400, (x, y) => (x > 20 && x < 100 && y > 50 && y < 380) || (x > 200 && x < 280 && y > 20 && y < 200)),
-    'legs apart': mask(300, 400, (x, y) => (y < 200 && x > 40 && x < 260) || (y < 390 && ((x > 40 && x < 80) || (x > 220 && x < 260)))),
-    'thin pole': mask(300, 400, (x, y) => x > 145 && x < 152 && y > 10 && y < 390),
-    'fills the frame': mask(200, 300, () => true),
-    ring: mask(300, 300, (x, y) => { const r = Math.hypot(x - 150, y - 150); return r > 90 && r < 120; }),
-    'wide and low': mask(800, 60, () => true),
-  };
   for (const [name, m] of Object.entries(shapes)) for (const tabShift of [-1, 0, 1]) it(`${name}, tab ${tabShift}: one clean piece at the asked height`, () => {
     const s = buildStandy(m, { ...opt, tabShift })!;
     expect(s).not.toBeNull();
@@ -71,6 +72,45 @@ describe('buildStandy', () => {
   it('returns null for an empty image', () => expect(buildStandy(mask(50, 50, () => false), opt)).toBeNull());
 });
 
+describe('buildCharm', () => {
+  const valley = mask(300, 300, (x, y) => y > 120 || (y > 10 && (x < 110 || x > 190)));
+  for (const [name, m] of Object.entries({ ...shapes, 'valley between two ears': valley }))
+    for (const [size, margin] of [[35, 1], [60, 3], [100, 8]]) for (const holeShift of [-1, 0, 1])
+      it(`${name}, ${size} mm, margin ${margin}, hole ${holeShift}: sound ear, print untouched`, () => {
+        const c = buildCharm(m, { size, margin, holeShift })!;
+        expect(c).not.toBeNull();
+        expect(area(c.outline)).toBeGreaterThan(0);
+        expect(selfIntersects(c.outline)).toBe(false);
+        const xs = c.outline.map(p => p[0]);
+        if (name === 'wide and low') expect(Math.abs(Math.max(...xs) - Math.min(...xs) - size)).toBeLessThan(.8);
+        // At least 2 mm of acrylic all around the hole.
+        expect(inside(c.outline, 0, 0)).toBe(true);
+        const wall = Math.min(...c.outline.map((a, i) => {
+          const b = c.outline[(i + 1) % c.outline.length], dx = b[0] - a[0], dy = b[1] - a[1];
+          const t = Math.min(1, Math.max(0, -(a[0] * dx + a[1] * dy) / (dx * dx + dy * dy)));
+          return Math.hypot(a[0] + t * dx, a[1] + t * dy);
+        })) - HOLE;
+        expect(wall).toBeGreaterThan(2);
+        for (let y = 0; y < m.h; y += 3) for (let x = 0; x < m.w; x += 3) if (m.data[y * m.w + x]) {
+          const X = c.art.x + (x + .5) / m.w * c.art.w, Y = c.art.y - (y + .5) / m.h * c.art.h;
+          if (Math.hypot(X, Y) < HOLE + 1) throw new Error(`the drill touches the print at ${X}, ${Y}`);
+          if (x % 9 === 0 && y % 9 === 0) expect(inside(c.outline, X, Y)).toBe(true);
+        }
+      });
+  it('hangs straight by default and leans when the hole moves', () => {
+    const lean = (holeShift: number) => hangAngle(buildCharm(blob, { size: 60, margin: 3, holeShift })!);
+    expect(Math.abs(lean(0))).toBeLessThan(1);
+    expect(lean(.8)).toBeGreaterThan(5);
+    expect(lean(-.8)).toBeLessThan(-5);
+  });
+  it('sheet cuts the outline and the hole', () => {
+    const svg = cutSheet(charmSheet(buildCharm(blob, { size: 60, margin: 3, holeShift: 0 })!), 'data:a', 'data:b');
+    expect(svg.split('id="CutContour"')[1].match(/<path/g)).toHaveLength(2);
+    expect(svg).toContain('a1.75 1.75');
+    expect(svg).not.toContain('NaN');
+  });
+});
+
 describe('base and sheet', () => {
   const s = buildStandy(blob, opt)!;
   it('slot takes the tab and leaves material around it', () => {
@@ -85,7 +125,7 @@ describe('base and sheet', () => {
   it('a bigger base is harder to tip', () =>
     expect(tipAngle(s, buildBase('circle', 80, 20, 3), 3)).toBeGreaterThan(tipAngle(s, buildBase('circle', 40, 20, 3), 3)));
   it('sheet is sized in millimetres with three cut paths', () => {
-    const svg = cutSheet(s, buildBase('circle', 60, s.tabWidth, 3), 3, 'data:a', 'data:b');
+    const svg = cutSheet(standySheet(s, buildBase('circle', 60, s.tabWidth, 3), 3), 'data:a', 'data:b');
     expect(svg).toMatch(/width="[\d.]+mm"/);
     expect(svg.split('id="CutContour"')[1].match(/<path/g)).toHaveLength(3);
     expect(svg).not.toContain('NaN');

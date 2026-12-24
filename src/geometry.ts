@@ -4,22 +4,35 @@ export type Pt = [number, number];
 export interface Mask { data: Uint8Array; w: number; h: number }
 
 export interface StandyOptions {
-  height: number;       // finished height of the body in mm, without the tab
+  height: number;       // finished height in mm, without the tab
   margin: number;       // clear border around the artwork in mm
   thickness: number;    // sheet thickness in mm, also the tab depth
   tabWidth: number;     // wanted tab width in mm
   tabShift: number;     // -1..1, moves the tab away from the centre of mass
 }
+export interface CharmOptions {
+  size: number;         // longest side in mm, without the ear
+  margin: number;
+  holeShift: number;    // -1..1, moves the hole away from the centre of mass
+}
 
-export interface Standy {
-  outline: Pt[];        // body with tab, y up, y=0 is the top face of the base, x=0 the tab centre
+/** One cut sheet of acrylic. Millimetres, y up. */
+export interface Piece {
+  outline: Pt[];
   art: { x: number; y: number; w: number; h: number }; // rect of the whole source image, y = top edge
-  tabWidth: number;
   width: number;
   height: number;
-  centroid: Pt;         // centre of mass of the body
+  centroid: Pt;         // centre of mass
   bridged: boolean;     // separate pieces had to be joined with clear acrylic
+  hole?: number;        // radius of a hole at the origin
 }
+/** y=0 is the top face of the base, x=0 the tab centre. The outline includes the tab, the height does not. */
+export interface Standy extends Piece { tabWidth: number }
+/** The origin is the centre of the hole. */
+export interface Charm extends Piece { hole: number }
+
+/** 3.5 mm takes any common jump ring; 2.5 mm of acrylic around it does not snap. */
+export const HOLE = 1.75, EAR = 4.25;
 
 const FAR = 1e12;
 
@@ -195,7 +208,8 @@ export function simplify(p: Pt[], eps: number): Pt[] {
   return p.filter((_, i) => keep[i]);
 }
 
-export function buildStandy(src: Mask, o: StandyOptions): Standy | null {
+/** Artwork mask to one solid blob with its margin, on a padded pixel grid. */
+function solid(src: Mask, o: { size: number; margin: number }, longest: boolean, extra = 0) {
   // Drop dust so one stray pixel cannot stretch the outline.
   const { labels, sizes } = components(src.data, src.w, src.h);
   const floor = Math.max(...sizes) * .001;
@@ -210,37 +224,83 @@ export function buildStandy(src: Mask, o: StandyOptions): Standy | null {
   }
   if (x1 < 0) return null;
 
-  const artH = Math.max(1, o.height - 2 * o.margin);
-  const mm = artH / (y1 - y0 + 1);              // mm per mask pixel
-  const margin = o.margin / mm;
   const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  const mm = Math.max(1, o.size - 2 * o.margin) / (longest ? Math.max(bw, bh) : bh); // mm per mask pixel
+  const margin = o.margin / mm;
   const limit = Math.hypot(bw, bh);
 
-  let on!: Uint8Array, w = 0, h = 0, pad = 0, bridged = false;
+  let grid!: Uint8Array, on!: Uint8Array, w = 0, h = 0, pad = 0, bridged = false;
   for (let r = 2.5 / mm; ; r *= 1.5) {
-    pad = Math.ceil(margin + r) + 4;
+    pad = Math.ceil(margin + r + extra / mm) + 4;
     w = bw + 2 * pad; h = bh + 2 * pad;
-    const grid = new Uint8Array(w * h);
+    grid = new Uint8Array(w * h);
     for (let y = 0; y < bh; y++) grid.set(clean.subarray((y + y0) * src.w + x0, (y + y0) * src.w + x1 + 1), (y + pad) * w + pad);
     on = closeMask(grid, w, h, margin + r, r);
     if (components(on, w, h).sizes.length <= 2 || r > limit) break;
     bridged = true;
   }
 
-  // Footing: fill straight down from the body so the tab always leaves a flat edge.
   let left = w, right = -1, bottom = 0, sx = 0, n = 0;
   for (let i = 0; i < on.length; i++) if (on[i]) {
     const x = i % w;
     if (x < left) left = x; if (x > right) right = x;
     bottom = (i - x) / w; sx += x; n++;
   }
+  /** Where something `size` px wide goes: at the centre of mass, or `shift` of the way to an edge. */
+  const place = (size: number, shift: number) => {
+    const lo = left + size / 2, hi = right + 1 - size / 2, com = sx / n + .5;
+    if (lo > hi) return (left + right + 1) / 2;  // narrower than the thing itself
+    return Math.min(hi, Math.max(lo, com + shift * Math.max(0, shift < 0 ? com - lo : hi - com)));
+  };
+  /** Rect of the source image when grid point (ox, oy) becomes the origin. */
+  const art = (ox: number, oy: number) => ({ x: (pad - x0 - .5 - ox) * mm, y: (oy - (pad - y0 - .5)) * mm, w: src.w * mm, h: src.h * mm });
+  return { grid, on, w, h, mm, left, right, bottom, bridged, place, art };
+}
+
+const extent = (p: Pt[], axis: 0 | 1) => {
+  const v = p.map(q => q[axis]);
+  return Math.max(...v) - Math.min(...v);
+};
+
+/** Artwork with a round, drilled ear on top. */
+export function buildCharm(src: Mask, o: CharmOptions): Charm | null {
+  const g = solid(src, o, true, 12);
+  if (!g) return null;
+  const { on, w, h, mm } = g;
+  const cx = Math.round(g.place(2 * EAR / mm, o.holeShift) - .5);
+  // Sit on the outline above the centre of mass, then climb until the drill is clear of the print.
+  let cy = 0;
+  while (cy < h && !on[cy * w + cx]) cy++;
+  if (cy === h) return null;
+  cy = Math.round(cy - .5 / mm);
+  const toArt = distanceSq(g.grid, w, h), clear = ((HOLE + 1.5) / mm) ** 2;
+  while (cy > EAR / mm + 3 && toArt[cy * w + cx] < clear) cy--;
+  const ear = EAR / mm;
+  for (let y = Math.floor(cy - ear); y <= cy + ear; y++) for (let x = Math.floor(cx - ear); x <= cx + ear; x++)
+    if ((x - cx) ** 2 + (y - cy) ** 2 <= ear * ear) on[y * w + x] = 1;
+  const joined = closeMask(on, w, h, 2 / mm, 2 / mm);   // rounds the corners where the ear meets the body
+
+  const px = largestContour(blur(Float32Array.from(joined), w, h, 2), w, h);
+  if (px.length < 8) return null;
+  const ring: Pt[] = px.map(([x, y]) => [(x - cx) * mm, (cy - y) * mm]);
+  if (area(ring) < 0) ring.reverse();
+  const outline = simplify([...ring, ring[0]], .03).slice(0, -1);
+  return { outline, hole: HOLE, art: g.art(cx, cy), width: extent(outline, 0), height: extent(outline, 1), centroid: centroidOf(outline), bridged: g.bridged };
+}
+
+/** Degrees a charm leans when it hangs from its hole. Positive turns it counter-clockwise. */
+export const hangAngle = (c: Charm) => Math.atan2(-c.centroid[0], -c.centroid[1]) * 180 / Math.PI;
+
+export function buildStandy(src: Mask, o: StandyOptions): Standy | null {
+  const g = solid(src, { size: o.height, margin: o.margin }, false);
+  if (!g) return null;
+  const { on, w, h, mm, left, right, bottom, bridged } = g;
+
+  // Footing: fill straight down from the body so the tab always leaves a flat edge.
   const span = right - left + 1;
   const tab = Math.min(o.tabWidth / mm, span * .8);
   const foot = tab + Math.min(6 / mm, span - tab);
-  const lo = left + foot / 2, hi = right + 1 - foot / 2;
-  const com = sx / n + .5;
-  const reach = o.tabShift < 0 ? com - lo : hi - com;
-  const cx = Math.min(hi, Math.max(lo, com + o.tabShift * Math.max(0, reach)));
+  const cx = g.place(foot, o.tabShift);
   const a = Math.max(left, Math.round(cx - foot / 2)), b = Math.min(right, Math.round(cx + foot / 2) - 1);
   for (let x = a; x <= b; x++) for (let y = bottom; y >= 0 && !on[y * w + x]; y--) on[y * w + x] = 1;
 
@@ -263,18 +323,10 @@ export function buildStandy(src: Mask, o: StandyOptions): Standy | null {
   const body: Pt[] = simplify([[half, 0], ...ring, [-half, 0]], .03);
   const outline: Pt[] = [...body, [-half, -o.thickness], [half, -o.thickness]];
 
-  const xs = body.map(p => p[0]), ys = body.map(p => p[1]);
   return {
-    outline,
-    art: {
-      x: (pad - x0 - .5 - ox) * mm, y: (floorY - (pad - y0 - .5)) * mm,
-      w: src.w * mm, h: src.h * mm,
-    },
-    tabWidth: half * 2,
-    width: Math.max(...xs) - Math.min(...xs),
-    height: Math.max(...ys),
-    centroid: centroidOf(body),
-    bridged,
+    outline, art: g.art(ox, floorY), tabWidth: half * 2,
+    width: extent(body, 0), height: extent(body, 1),
+    centroid: centroidOf(body), bridged,
   };
 }
 

@@ -2,11 +2,13 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { film, type Finish } from './finish';
-import type { Base, Pt, Standy } from './geometry';
+import { hangAngle, type Base, type Charm, type Piece, type Pt, type Standy } from './geometry';
+import { buildHanger, buildRack, type Hanger, type Metal } from './hanger';
 import type { Paper } from './palette';
 
 export interface Insets { top: number; right: number; bottom: number; left: number }
 const FRAME = 16, DROP = 420;
+const BEVEL = { bevelEnabled: true, bevelThickness: .2, bevelSize: .2, bevelOffset: -.2, bevelSegments: 2 };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 export class Stage {
@@ -24,11 +26,17 @@ export class Stage {
   private texture: T.CanvasTexture | null = null;
   private finish: Finish = 'clear';
   private insets: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
-  private top = 0;
+  private low = 0;                  // lowest and highest point to keep in view
+  private high = 0;
   private reach = 1;
+  private front = 1;                // how far it comes towards the viewer
   private floor = 0;
+  private aim = new T.Vector3();    // from the ground towards the light
+  private charm: { body: T.Group; lean: number } | null = null;
   private drop = 0;
   private kick = 0;
+  /** Charm in motion: angle and speed of the hanger, then of the acrylic relative to it. */
+  private swing = { a: 0, v: 0, b: 0, w: 0, at: 0 };
   private queued = false;
 
   // Clear faces only add reflections; the cut edge carries the colour, as on real acrylic.
@@ -36,6 +44,10 @@ export class Stage {
   private edge = new T.MeshPhysicalMaterial({ color: 0xdff6f3, roughness: .12, transparent: true, opacity: .5, side: T.DoubleSide, depthWrite: false, envMapIntensity: 1.3 });
   // Unlit, so the preview shows the colours of the file itself.
   private print = new T.MeshBasicMaterial({ transparent: true, alphaTest: .02, side: T.DoubleSide });
+
+  private metal = new T.MeshStandardMaterial({ envMapIntensity: 1.15 });
+  private cord = new T.MeshStandardMaterial({ roughness: .85, envMapIntensity: .3 });
+  private rack = new T.MeshStandardMaterial({ color: 0xe9ecf3, roughness: .38, envMapIntensity: .55 });
 
   constructor(private canvas: HTMLCanvasElement) {
     const r = this.renderer = new T.WebGLRenderer({ canvas, antialias: true });
@@ -101,7 +113,7 @@ export class Stage {
     this.draw();
   }
   private showFilms() {
-    for (const g of [this.figure, this.foot]) for (const o of g.children) if (o.userData.film) o.visible = this.finish !== 'clear';
+    for (const g of [this.figure, this.foot]) g.traverse(o => { if (o.userData.film) o.visible = this.finish !== 'clear'; });
   }
 
   private listenForPokes() {
@@ -112,13 +124,26 @@ export class Stage {
       const r = this.canvas.getBoundingClientRect();
       const ray = new T.Raycaster();
       ray.setFromCamera(new T.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.camera);
-      if (ray.intersectObjects([this.figure, this.foot]).length) this.poke();
+      const hit = ray.intersectObjects([this.figure, this.foot])[0];
+      if (hit) this.poke(hit.point.x > 0 ? -1 : 1);
     });
   }
-  /** Acrylic rocks in its slot when flicked. */
-  poke() {
+  /** Metal parts and cord of the charm hanger. */
+  setMetal(m: Metal, cord: string) {
+    this.metal.color.set(m.color);
+    this.metal.metalness = m.metalness;
+    this.metal.roughness = m.roughness;
+    this.cord.color.set(cord).multiplyScalar(.7);   // cloth would otherwise bleach in this light
+    this.draw();
+  }
+
+  /** A standy rocks in its slot when flicked; a charm swings away from the finger. */
+  poke(push = 1) {
     if (still.matches) return;
-    this.kick = performance.now();
+    const now = performance.now();
+    if (!this.kick) this.swing.at = now;
+    this.swing.v = Math.min(2, Math.max(-2, this.swing.v + 1.15 * push));
+    this.kick = now;
     this.draw();
   }
 
@@ -135,20 +160,31 @@ export class Stage {
     this.print.needsUpdate = true;
   }
 
-  build(s: Standy, b: Base, thickness: number) {
+  private rest() {
+    this.drop = this.kick = 0;
+    this.swing = { a: 0, v: 0, b: 0, w: 0, at: 0 };
+  }
+
+  private clear() {
     for (const g of [this.figure, this.foot]) {
-      g.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose(); });
+      g.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose(); if (o instanceof T.InstancedMesh) o.dispose(); });
       g.clear();
     }
     for (const c of this.casts) this.scene.remove(c.mesh);
     this.casts = [];
-    const bevel = { bevelEnabled: true, bevelThickness: .2, bevelSize: .2, bevelOffset: -.2, bevelSegments: 2 };
-    const shapeOf = (p: Pt[]) => new T.Shape(p.map(([x, y]) => new T.Vector2(x, y)));
+    this.charm = null;
+    this.figure.position.set(0, 0, 0);
+    this.figure.rotation.set(0, 0, 0);
+  }
 
-    const body = new T.Mesh(new T.ExtrudeGeometry(shapeOf(s.outline), { depth: thickness - .4, ...bevel }).translate(0, 0, -thickness / 2 + .2), [this.face, this.edge]);
+  /** The printed acrylic itself: clear body, artwork inside, film on the front. */
+  private addPiece(to: T.Group, s: Piece, thickness: number) {
+    const shape = new T.Shape(s.outline.map(([x, y]: Pt) => new T.Vector2(x, y)));
+    if (s.hole) shape.holes.push(new T.Path().absarc(0, 0, s.hole, 0, Math.PI * 2, true));
+    const body = new T.Mesh(new T.ExtrudeGeometry(shape, { depth: thickness - .4, curveSegments: 20, ...BEVEL }).translate(0, 0, -thickness / 2 + .2), [this.face, this.edge]);
     body.renderOrder = 3;
 
-    const flat = new T.ShapeGeometry(shapeOf(s.outline));
+    const flat = new T.ShapeGeometry(shape, 20);
     const pos = flat.attributes.position, uv = flat.attributes.uv;
     const { width: tw, height: th } = this.texture!.image as HTMLCanvasElement;
     const inset = (v: number, size: number) => (v * (size - 2 * FRAME) + FRAME) / size;
@@ -162,7 +198,63 @@ export class Stage {
     sheen.position.z = thickness / 2 + .05;
     sheen.renderOrder = 4;
     sheen.userData.film = true;
-    this.figure.add(body, art, sheen);
+    to.add(body, art, sheen);
+    this.castHaze(to, flat);
+  }
+
+  /** Clear acrylic throws only a faint shadow, so it is drawn flat on the floor by itself. */
+  private castHaze(of: T.Object3D, geometry: T.BufferGeometry) {
+    const mesh = new T.Mesh(geometry, this.haze);
+    mesh.matrixAutoUpdate = false;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -1;
+    this.casts.push({ mesh, of });
+    this.scene.add(mesh);
+  }
+
+  /** Floor, light and camera for whatever was just built. */
+  private settle(floor: number, low: number, high: number, reach: number, front = reach * .3) {
+    this.showFilms();
+    this.floor = floor;
+    this.ground.position.y = floor;
+    const size = Math.max(high - low, reach);
+    this.ground.scale.setScalar(size * 5);
+    this.pool.position.y = floor - .1;
+    this.pool.scale.setScalar(size * 3.4);
+    this.aim.set(-size * .9, size * 2, size * 1.3);
+    this.light.target.position.set(0, low, 0);
+    this.light.position.copy(this.light.target.position).add(this.aim);
+    const c = this.light.shadow.camera;
+    c.left = c.bottom = -size * 1.3; c.right = c.top = size * 1.3; c.near = size * .5; c.far = size * 12;
+    c.updateProjectionMatrix();
+
+    if (!this.high) this.camera.position.set(-.5, .28, 1);
+    this.low = low; this.high = high; this.reach = reach; this.front = front;
+    this.frame();
+  }
+
+  buildCharm(c: Charm, thickness: number, kind: Hanger) {
+    this.clear();
+    const body = new T.Group(), lean = hangAngle(c) * Math.PI / 180;
+    const { group: hanger, top } = buildHanger(kind, thickness, this.metal, this.cord);
+    this.addPiece(body, c, thickness);
+    // Everything turns about the rod at y=0; the acrylic also turns about its own hole.
+    body.position.y = hanger.position.y = -top;
+    body.rotation.z = lean;
+    this.figure.add(hanger, body);
+    this.charm = { body, lean };
+
+    const turned = c.outline.map(([x, y]) => [x * Math.cos(lean) - y * Math.sin(lean), x * Math.sin(lean) + y * Math.cos(lean)]);
+    const lowest = Math.min(...turned.map(p => p[1])) - top;
+    const floor = lowest - 14;
+    this.foot.add(buildRack(floor, 0, this.rack));
+    // The rack's foot stands well behind the charm, so on screen it ends above the floor line.
+    this.settle(floor, floor + 7, 9, 2 * Math.max(18, ...turned.map(p => Math.abs(p[0]))), thickness);
+  }
+
+  buildStandy(s: Standy, b: Base, thickness: number) {
+    this.clear();
+    this.addPiece(this.figure, s, thickness);
 
     const shape = new T.Shape();
     if (b.shape === 'circle') shape.absarc(0, 0, b.r, 0, Math.PI * 2);
@@ -175,7 +267,7 @@ export class Stage {
     }
     const u = b.slotW / 2, v = b.slotD / 2;
     shape.holes.push(new T.Path([[-u, -v], [-u, v], [u, v], [u, -v]].map(([x, y]) => new T.Vector2(x, y))));
-    const plate = new T.Mesh(new T.ExtrudeGeometry(shape, { depth: thickness - .4, curveSegments: 72, ...bevel }).rotateX(-Math.PI / 2).translate(0, -thickness + .2, 0), [this.face, this.edge]);
+    const plate = new T.Mesh(new T.ExtrudeGeometry(shape, { depth: thickness - .4, curveSegments: 72, ...BEVEL }).rotateX(-Math.PI / 2).translate(0, -thickness + .2, 0), [this.face, this.edge]);
     plate.renderOrder = 1;
     const top = new T.Mesh(new T.ShapeGeometry(shape, 72), film);
     top.rotation.x = -Math.PI / 2;
@@ -183,41 +275,16 @@ export class Stage {
     top.renderOrder = 1.5;
     top.userData.film = true;
     this.foot.add(plate, top);
-    this.showFilms();
-
-    this.floor = -thickness - .05;
-    this.ground.position.y = this.floor;
-    const size = Math.max(s.height, s.width, b.w);
-    this.ground.scale.setScalar(size * 5);
-    this.pool.position.y = this.floor - .1;
-    this.pool.scale.setScalar(size * 3.4);
-    this.light.position.set(-size * .9, size * 2, size * 1.3);
-    this.light.target.position.set(0, 0, 0);
-    const c = this.light.shadow.camera;
-    c.left = c.bottom = -size * 1.3; c.right = c.top = size * 1.3; c.near = size * .5; c.far = size * 12;
-    c.updateProjectionMatrix();
-
-    // Clear acrylic throws only a faint shadow, so it is drawn flat on the floor by itself.
-    for (const [of, geometry] of [[this.figure, flat], [top, top.geometry]] as const) {
-      const mesh = new T.Mesh(geometry, this.haze);
-      mesh.matrixAutoUpdate = false;
-      mesh.frustumCulled = false;
-      mesh.renderOrder = -1;
-      this.casts.push({ mesh, of });
-      this.scene.add(mesh);
-    }
-
-    const first = !this.top;
-    this.top = s.height;
-    this.reach = Math.max(s.width, b.w);
-    if (first) this.camera.position.set(-.5, .28, 1);
-    this.frame();
+    this.castHaze(top, top.geometry);
+    this.settle(-thickness - .05, 0, s.height, Math.max(s.width, b.w));
   }
+
   /** Fits the whole standy, keeping the direction the user is looking from. */
   private frame(size?: [number, number]) {
     const { clientWidth, clientHeight } = this.canvas.parentElement!;
     const [w, h] = size ?? [clientWidth, clientHeight];
-    if (!this.top || !w || !h) return;
+    const tall = this.high - this.low;
+    if (!tall || !w || !h) return;
     const pad = Math.min(w, h) * .07;
     const i = size ? { top: 0, right: 0, bottom: 0, left: 0 } : this.insets;
     const freeW = Math.max(80, w - i.left - i.right - 2 * pad), freeH = Math.max(80, h - i.top - i.bottom - 2 * pad);
@@ -225,9 +292,9 @@ export class Stage {
     this.camera.setViewOffset(w, h, (i.right - i.left) / 2, (i.bottom - i.top) / 2, w, h);
 
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
-    const target = new T.Vector3(0, this.top * .47, 0);
-    const mmPerPx = Math.max(this.top * 1.14 / freeH, this.reach * 1.06 / freeW);
-    const dist = mmPerPx * h / 2 / Math.tan(this.camera.fov * Math.PI / 360) + this.reach * .3;
+    const target = new T.Vector3(0, this.low + tall * .47, 0);
+    const mmPerPx = Math.max(tall * 1.14 / freeH, this.reach * 1.06 / freeW);
+    const dist = mmPerPx * h / 2 / Math.tan(this.camera.fov * Math.PI / 360) + this.front;
     this.controls.target.copy(target);
     this.camera.position.copy(target).addScaledVector(dir, dist);
     this.controls.minDistance = dist * .35; this.controls.maxDistance = dist * 2.5;
@@ -235,9 +302,10 @@ export class Stage {
     this.draw();
   }
 
-  /** The new figure drops into its slot and settles. */
+  /** A new standy drops into its slot and settles; a new charm is let go and swings. */
   dropIn() {
     if (still.matches) return this.draw();
+    if (this.charm) return this.poke();
     this.drop = performance.now();
     this.kick = this.drop + DROP;
     this.draw();
@@ -254,15 +322,34 @@ export class Stage {
   }
 
   private render(now: number) {
-    const k = this.drop ? Math.min(1, Math.max(0, (now - this.drop) / DROP)) : 1;
-    this.figure.position.y = (1 - k * k) * this.top * .5;
-    if (k === 1) this.drop = 0;
     const t = this.kick ? (now - this.kick) / 1000 : -1;
-    this.figure.rotation.x = t > 0 ? .11 * Math.exp(-3.6 * t) * Math.sin(21 * t) : 0;
-    if (t > 1.6) this.kick = 0;
+    if (this.charm) {
+      const s = this.swing;
+      if (this.kick) {
+        // Two hanging links: the acrylic trails the hanger.
+        const dt = 1 / 240, until = Math.max(s.at, now);
+        for (s.at = Math.max(s.at, until - 100); s.at + dt * 1000 <= until; s.at += dt * 1000) {
+          const pull = -31 * s.a - 2.3 * s.v;
+          s.w += (-70 * s.b - 3.2 * s.w - .8 * pull) * dt;
+          s.v += pull * dt;
+          s.a += s.v * dt;
+          s.b += s.w * dt;
+        }
+        if (Math.abs(s.a) + Math.abs(s.b) + (Math.abs(s.v) + Math.abs(s.w)) / 6 < .002) this.rest();
+      }
+      const { a, b } = this.swing;
+      this.figure.rotation.set(.3 * a + .3 * b, 0, a);
+      this.charm.body.rotation.z = this.charm.lean + b;
+    } else {
+      const k = this.drop ? Math.min(1, Math.max(0, (now - this.drop) / DROP)) : 1;
+      this.figure.position.y = (1 - k * k) * this.high * .5;
+      if (k === 1) this.drop = 0;
+      this.figure.rotation.x = t > 0 ? .11 * Math.exp(-3.6 * t) * Math.sin(21 * t) : 0;
+      if (t > 1.6) this.kick = 0;
+    }
 
     this.scene.updateMatrixWorld();
-    const { x, y, z } = this.light.position, g = this.floor + .02;
+    const { x, y, z } = this.aim, g = this.floor + .02;
     const flatten = new T.Matrix4().set(1, -x / y, 0, x / y * g, 0, 0, 0, g, 0, -z / y, 1, z / y * g, 0, 0, 0, 1);
     for (const c of this.casts) { c.mesh.matrix.multiplyMatrices(flatten, c.of.matrixWorld); c.mesh.matrixWorldNeedsUpdate = true; }
     this.renderer.render(this.scene, this.camera);
@@ -270,7 +357,7 @@ export class Stage {
 
   /** A portrait picture sized for sharing, whatever the window looks like. */
   async shot(): Promise<Blob | null> {
-    this.drop = this.kick = 0;
+    this.rest();
     const ratio = this.renderer.getPixelRatio(), pos = this.camera.position.clone();
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(1080, 1350, false);

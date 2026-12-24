@@ -30,14 +30,22 @@ const NAMES: [number, string][] = [[15, 'ชมพู'], [45, 'แดงอิ�
 const nameOf = (h: number) => NAMES.find(([to]) => h < to)![1];
 const apart = (a: number, b: number) => Math.abs((a - b + 540) % 360 - 180);
 
-export function papers(rgba: Uint8ClampedArray): Paper[] {
+/** Hues of the artwork, strongest first. */
+function hues(rgba: Uint8ClampedArray): number[] {
   const bins = new Float64Array(24);
   for (let i = 0; i < rgba.length; i += 4) {
     if (rgba[i + 3] < 128) continue;
     const [L, C, h] = toOklch(rgba[i], rgba[i + 1], rgba[i + 2]);
     if (C > .035 && L > .2) bins[Math.floor(h / 15) % 24] += C;
   }
-  const order = [...bins.keys()].filter(i => bins[i] > 0).sort((a, b) => bins[b] - bins[a]).map(i => i * 15 + 7.5);
+  return [...bins.keys()].filter(i => bins[i] > 0).sort((a, b) => bins[b] - bins[a]).map(i => i * 15 + 7.5);
+}
+
+/** The artwork's main colour, strong enough for enamel and cord. */
+export const mainColour = (rgba: Uint8ClampedArray) => hex(.72, .17, hues(rgba)[0] ?? 80);
+
+export function papers(rgba: Uint8ClampedArray): Paper[] {
+  const order = hues(rgba);
   const main = order[0] ?? 80;                                   // black-and-white art still gets colour
   const opposite = (main + 180) % 360;
   const second = order.find(h => apart(h, main) > 40 && apart(h, opposite) > 30) ?? (main + 100) % 360;

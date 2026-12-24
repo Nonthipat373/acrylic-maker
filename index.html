@@ -2,21 +2,25 @@
 <html lang="th">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Acrylic Maker เปลี่ยนรูปเป็นสแตนดี้</title>
-<meta name="description" content="ใส่รูปอะไรก็ได้ แล้วเล่นกับสแตนดี้อะคริลิกสามมิติของคุณ">
-<meta property="og:title" content="Acrylic Maker เปลี่ยนรูปเป็นสแตนดี้">
-<meta property="og:description" content="ใส่รูปอะไรก็ได้ แล้วเล่นกับสแตนดี้อะคริลิกสามมิติของคุณ">
+<title>Acrylic Maker เปลี่ยนรูปเป็นสแตนดี้และพวงกุญแจ</title>
+<meta name="description" content="ใส่รูปอะไรก็ได้ แล้วเล่นกับสแตนดี้หรือพวงกุญแจอะคริลิกสามมิติของคุณ">
+<meta property="og:title" content="Acrylic Maker เปลี่ยนรูปเป็นสแตนดี้และพวงกุญแจ">
+<meta property="og:description" content="ใส่รูปอะไรก็ได้ แล้วเล่นกับสแตนดี้หรือพวงกุญแจอะคริลิกสามมิติของคุณ">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M9 25V12a7 7 0 0 1 14 0v13z' fill='%23ffc928' stroke='%232b2f63' stroke-width='3'/><path d='M4 28h24' stroke='%232b2f63' stroke-width='4' stroke-linecap='round'/></svg>">
 </head>
 <body>
 <main id="app">
-  <canvas id="view" tabindex="0" aria-label="สแตนดี้สามมิติ ลากหรือกดลูกศรเพื่อหมุน กด Enter เพื่อจิ้ม"></canvas>
+  <canvas id="view" tabindex="0" aria-label="ชิ้นงานสามมิติ ลากหรือกดลูกศรเพื่อหมุน กด Enter เพื่อจิ้ม"></canvas>
   <div id="sheet" hidden></div>
 
   <header id="title">
     <h1>Acrylic <span>Maker</span></h1>
-    <p id="fileHint">เปลี่ยนรูปเป็นสแตนดี้ ลากเพื่อหมุน จิ้มให้โยก<br>รูปไม่ถูกส่งออกจากเครื่องคุณ</p>
+    <fieldset class="pick kind"><legend class="sr">ทำเป็น</legend>
+      <label><input type="radio" name="kind" value="standy" checked><span>สแตนดี้</span></label>
+      <label><input type="radio" name="kind" value="charm"><span>พวงกุญแจ</span></label>
+    </fieldset>
+    <p id="fileHint">ลากเพื่อหมุน <span class="standy">จิ้มให้โยก</span><span class="charm">จิ้มให้แกว่ง</span><br>รูปไม่ถูกส่งออกจากเครื่องคุณ</p>
   </header>
 
   <aside id="panel" aria-label="ปรับแต่ง" hidden>
@@ -31,7 +35,7 @@
     </fieldset>
 
     <fieldset class="group"><legend>รูปทรง</legend>
-      <label class="slide"><span>ความสูง</span><output></output><input type="range" id="height" min="40" max="250" value="120" data-unit="มม."></label>
+      <label class="slide"><span><span class="standy">ความสูง</span><span class="charm">ขนาดด้านยาว</span></span><output></output><input type="range" id="height" min="40" max="250" value="120" data-unit="มม."></label>
       <label class="slide"><span>ขอบใสรอบรูป</span><output></output><input type="range" id="margin" min="1" max="8" step="0.5" value="3" data-unit="มม."></label>
       <div class="row"><span id="thickLabel">ความหนา</span>
         <div class="pick" role="radiogroup" aria-labelledby="thickLabel">
@@ -42,7 +46,11 @@
       </div>
     </fieldset>
 
-    <fieldset class="group"><legend>ฐาน</legend>
+    <fieldset class="group charm"><legend>รูห้อย</legend>
+      <label class="slide"><span>เลื่อนรูซ้ายขวา</span><output></output><input type="range" id="holeShift" min="-100" max="100" value="0" data-unit="%"></label>
+    </fieldset>
+
+    <fieldset class="group standy"><legend>ฐาน</legend>
       <div class="pick">
         <label><input type="radio" name="base" value="circle" checked><span>วงกลม</span></label>
         <label><input type="radio" name="base" value="rounded"><span>สี่เหลี่ยมมน</span></label>
@@ -56,8 +64,8 @@
         <label><input type="radio" name="view" value="3d" checked><span>ดูสามมิติ</span></label>
         <label><input type="radio" name="view" value="sheet"><span>ดูแผ่นตัด</span></label>
       </div>
-      <label class="slide"><span>ความกว้างเดือย</span><output></output><input type="range" id="tabWidth" min="8" max="60" value="22" data-unit="มม."></label>
-      <label class="slide"><span>เลื่อนเดือยซ้ายขวา</span><output></output><input type="range" id="tabShift" min="-100" max="100" value="0" data-unit="%"></label>
+      <label class="slide standy"><span>ความกว้างเดือย</span><output></output><input type="range" id="tabWidth" min="8" max="60" value="22" data-unit="มม."></label>
+      <label class="slide standy"><span>เลื่อนเดือยซ้ายขวา</span><output></output><input type="range" id="tabShift" min="-100" max="100" value="0" data-unit="%"></label>
       <ul id="notes" aria-live="polite"></ul>
       <div class="files">
         <button id="saveSvg">ไฟล์ตัด (SVG)</button>
@@ -70,9 +78,26 @@
   <div id="foot">
     <p id="busy" class="toast" role="status" hidden></p>
     <p id="error" class="toast" role="alert" hidden></p>
+    <div id="hangers" class="charm">
+      <fieldset class="shapes"><legend class="sr">ห่วงห้อย</legend>
+          <label><input type="radio" name="hanger" value="ring" checked><span><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="16" cy="11" r="8.5"/><circle cx="16" cy="11" r="5.6" stroke-width="1.2"/><rect x="13.6" y="19" width="4.8" height="6.5" rx="2.4"/><path d="M16 25v4"/></svg>ห่วงกลม</span></label>
+          <label><input type="radio" name="hanger" value="ball"><span><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="14" height="24" rx="7" stroke-width="3.4" stroke-dasharray=".1 4.55"/><path d="M23 13v5" stroke-width="4.4"/></svg>โซ่ไข่ปลา</span></label>
+          <label><input type="radio" name="hanger" value="lobster"><span><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.400 22C11 18.500 8.500 14 9 9.500 9.500 5.500 12.500 3.200 16 3.200s6.300 2.400 6.300 6.300"/><path d="M22.300 13c-.4 3-2.200 5.800-4.900 8.200" stroke-width="1.8"/><path d="M20.800 17.600c2.600-.2 4.400-1.700 4.900-4.100" stroke-width="1.8"/><circle cx="16" cy="26.500" r="2.700"/></svg>ก้ามปู</span></label>
+          <label><input type="radio" name="hanger" value="heart"><span><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 25C8 19 4.500 14.500 5.200 9.800 6 5 12.500 3.800 16 9c3.500-5.200 10-4 10.800.8.700 4.700-2.800 9.200-10.800 15.200z"/><path d="M16 25v4"/></svg>หัวใจ</span></label>
+          <label><input type="radio" name="hanger" value="star"><span><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3.500l3.700 7.200 8 1.300-5.700 5.700 1.200 8L16 22l-7.200 3.700 1.200-8L4.300 12l8-1.300z"/><path d="M16 22v7"/></svg>ดาว</span></label>
+          <label><input type="radio" name="hanger" value="strap"><span><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.800 19C11 13 9.500 9 10.500 5.800 11.500 2 20.500 2 21.500 5.800 22.500 9 21 13 17.200 19"/><rect x="13.600" y="19" width="4.800" height="6.500" rx="1"/><path d="M16 25.500v3.500"/></svg>สายคล้อง</span></label>
+      </fieldset>
+      <fieldset class="dots"><legend class="sr">สีห่วง</legend>
+          <label title="เงิน"><input type="radio" name="metal" value="silver" aria-label="เงิน" checked><span style="--c:#dfe3ea"></span></label>
+          <label title="ทอง"><input type="radio" name="metal" value="gold" aria-label="ทอง"><span style="--c:#f0c25a"></span></label>
+          <label title="โรสโกลด์"><input type="radio" name="metal" value="rose" aria-label="โรสโกลด์"><span style="--c:#eeaa98"></span></label>
+          <label title="ดำ"><input type="radio" name="metal" value="black" aria-label="ดำ"><span style="--c:#3a3c44"></span></label>
+          <label title="สีจากรูป"><input type="radio" name="metal" value="art" aria-label="สีจากรูป"><span style="--c:var(--main)"></span></label>
+      </fieldset>
+    </div>
     <div id="dock">
       <label class="slab upload"><input type="file" id="file" accept="image/*"><span id="uploadText">ใส่รูปของคุณ</span></label>
-      <fieldset id="papers"><legend class="sr">สีฉาก</legend></fieldset>
+      <fieldset id="papers" class="dots"><legend class="sr">สีฉาก</legend></fieldset>
       <fieldset class="pick finish"><legend class="sr">เนื้ออะคริลิก</legend>
         <label><input type="radio" name="finish" value="clear" checked><span>ใส</span></label>
         <label><input type="radio" name="finish" value="holo"><span>รุ้ง</span></label>
