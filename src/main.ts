@@ -9,6 +9,7 @@ import { buildBase, hangAngle, tipAngle, type BaseShape, type Mask } from './geo
 import { METALS, type Hanger } from './hanger';
 import { caseSize } from './cdcase';
 import { canvas, contentBox, COVER, coverOf, cutAi, cutColour, load, maskOf, secondChoice, silhouette, suggest, type Box, type CutMode } from './image';
+import { cutting } from './device';
 import type { Finish } from './finish';
 import { mainColour, papers, type Paper } from './palette';
 import { exactShape, shapeOf } from './shapes';
@@ -66,8 +67,10 @@ async function open(blob: Blob, name: string, sample = false) {
     $('uploadText').dataset.name = name;
   }
   fileName = name.replace(/\.[^.]+$/, '') || 'standy';
-  setRadio('cut', suggest(source));
+  const first = suggest(source), skip = first === 'ai' && cutting.wasClosed;
+  setRadio('cut', skip ? secondChoice(source) : first);
   await separate(true);
+  if (skip && source === next) error('รอบก่อนหน้าเว็บปิดไประหว่างตัดพื้นหลัง น่าจะเพราะหน่วยความจำเต็ม รอบนี้จึงยังไม่ตัดให้ อยากลองอีกครั้ง กด "ปรับแต่ง" แล้วเลือก "ตัดอัตโนมัติ"');
 }
 
 /** Which way `art` was cut, and the one being worked on. */
@@ -81,11 +84,17 @@ async function cut(mode: CutMode, id: number): Promise<HTMLCanvasElement> {
     return cutColour(source, num('tolerance'));
   }
   busy('กำลังเตรียมตัดพื้นหลัง');
-  const from = source, result = aiResult ?? await cutAi(from, p => {
-    if (id === job) busy(p < 100 ? `กำลังโหลดตัวช่วยตัดพื้นหลัง ${Math.round(p)}%` : 'กำลังตัดพื้นหลัง รอสักครู่');
-  });
-  if (from === source) aiResult = result;
-  return result;
+  const from = source;
+  if (aiResult) return aiResult;
+  cutting.begin();
+  try {
+    const result = await cutAi(from, p => {
+      if (id === job) busy(p < 100 ? `กำลังโหลดตัวช่วยตัดพื้นหลัง ${Math.round(p)}%` : 'กำลังตัดพื้นหลัง รอสักครู่');
+    });
+    cutting.wasClosed = false;
+    if (from === source) aiResult = result;
+    return result;
+  } finally { cutting.end(); }
 }
 
 async function separate(fresh = false) {

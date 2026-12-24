@@ -1,7 +1,6 @@
 // Drives the built site in real Chrome. SHOTS=dir keeps screenshots, KIND=charm|cd runs only the keychain or the CD case,
-// AI=auto|wasm|damaged|missing runs only the
-// automatic cut-out: on the GPU if there is one, on the CPU, with a damaged GPU model that must fall back to the CPU,
-// or with no model at all.
+// AI=auto|wasm|phone|damaged|missing runs only the automatic cut-out: on the GPU if there is one, on the CPU,
+// the way a phone does it, with a damaged GPU model that must fall back to the CPU, or with no model at all.
 import { spawn } from 'node:child_process';
 import { cpSync, rmSync, statSync, truncateSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,7 +34,10 @@ try {
   const problems = [];
   page.on('pageerror', e => problems.push(String(e)));
   page.on('console', m => m.type() === 'error' && problems.push(m.text()));
-  await page.setViewport({ width: 1360, height: 860 });
+  if (process.env.AI === 'phone') await page.emulate({
+    viewport: { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1',
+  }); else await page.setViewport({ width: 1360, height: 860 });
   const outside = new Set();
   page.on('request', r => { if (/^https?:/.test(r.url()) && !r.url().startsWith(`http://localhost:${PORT}/`)) outside.add(r.url()); });
   for (let i = 0; ; i++) { try { await page.goto(`http://localhost:${PORT}`); break; } catch (e) { if (i > 130 || said.includes('server ended')) throw new Error(`${e.message}\n${said}`); await sleep(150); } }
@@ -120,7 +122,38 @@ try {
     // The original float32 model scores 0.915 to 0.987 here: it is undecided about the gap under the umbrella.
     assert.deepEqual([...outside], [], 'everything comes from this site');
     assert.ok(iou > .88, `poor cut-out: ${iou}`);
+    if (used === 'wasm') {
+      assert.deepEqual(page.workers().map(w => w.url()).filter(u => /ai\./.test(u)), [], 'the CPU worker gives its memory back');
+      assert.equal(await page.evaluate(async () => (await (await caches.open('acrylic-maker')).keys()).length), 1, 'the model is kept for the next picture');
+    }
+    if (process.env.AI === 'phone') {
+      await page.click('input[name=cut][value=none]'); await ready();
+      await upload('big.png', 2400, 3200, `x.fillStyle='#f00';x.fillRect(600,600,1200,2000)`, 'image/png');
+      await page.click('#savePng');
+      const big = await file('big-art.png');
+      assert.deepEqual([big.readUInt32BE(16), big.readUInt32BE(20)], [1500, 2000], 'pictures are kept smaller on a phone');
+
+      // A page the phone closed in the middle of a cut comes back without its picture. It must not walk into the same wall.
+      await page.evaluateOnNewDocument(() => sessionStorage.setItem('cutting', '1'));
+      await page.reload(); await ready();
+      await (await page.$('#file')).uploadFile(join(dir, 'busy.jpg'));
+      await page.waitForFunction(() => !document.querySelector('#error').hidden && document.querySelector('#busy').hidden, { timeout: 30_000 });
+      assert.notEqual(await page.$eval('input[name=cut]:checked', e => e.value), 'ai', 'not cut again on its own');
+      assert.match(await page.$eval('#error', e => e.textContent), /หน่วยความจำ/);
+      await shot('6-phone-closed');
+      await pick('cut', 'ai');
+      await page.waitForFunction(() => document.documentElement.dataset.cutter && document.querySelector('#busy').hidden, { timeout: 90_000 });
+      assert.equal(await page.$eval('input[name=cut]:checked', e => e.value), 'ai', 'but still there for whoever asks');
+      assert.ok(await page.$eval('#error', e => e.hidden));
+    }
     assert.deepEqual(problems, []);
+    if (process.env.AI === 'phone') {
+      // A damaged copy of the model fails once, not for ever.
+      await page.evaluate(async () => { const c = await caches.open('acrylic-maker'); await c.put((await c.keys())[0], new Response('junk')); });
+      const cut = async name => { await upload(name, 600, 800, `const g=x.createLinearGradient(0,0,600,800);g.addColorStop(0,'#f00');g.addColorStop(1,'#00f');x.fillStyle=g;x.fillRect(0,0,600,800)`, 'image/jpeg'); return page.$eval('#error', e => e.hidden ? '' : e.textContent); };
+      assert.match(await cut('one.jpg'), /ไม่สำเร็จ/);
+      assert.equal(await cut('two.jpg'), '');
+    }
   } else if (process.env.KIND === 'charm') {
     assert.equal((await rect('#hangers')).width, 0, 'no hangers for a standy');
     await calm('reduce');
@@ -385,3 +418,5 @@ try {
   await browser.close();
   try { process.kill(-server.pid); } catch {}
 }
+// Chrome's updater can outlive the browser and hold on to its output, which would keep this waiting. A failure never gets here.
+process.exit(0);

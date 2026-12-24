@@ -1,8 +1,10 @@
 import { findAlpha } from './cutter';
+import { handheld } from './device';
 import { borderColour, floodBackground, type Mask } from './geometry';
 
 export type CutMode = 'none' | 'colour' | 'ai';
-const PRINT_MAX = 3000, MASK_MAX = 800, AI_MAX = 1024;
+// Smaller on a phone, which has little memory: 2000 is still 420 dots per inch on a 12 cm standy. Figures in docs/experiments.md.
+const PRINT_MAX = handheld ? 2000 : 3000, AI_MAX = handheld ? 768 : 1024, MASK_MAX = 800;
 
 export function canvas(w: number, h: number, willReadFrequently = true) {
   const c = document.createElement('canvas');
