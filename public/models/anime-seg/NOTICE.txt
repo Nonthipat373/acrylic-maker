@@ -1,0 +1,9 @@
+anime-segmentation (isnetis) by SkyTNT, Apache License 2.0
+https://github.com/SkyTNT/anime-segmentation
+https://huggingface.co/skytnt/anime-seg
+
+Architecture: IS-Net, Qin et al., "Highly Accurate Dichotomous Image Segmentation", ECCV 2022
+https://github.com/xuebinqin/DIS
+
+Modified files: onnx/model_fp16.onnx and onnx/model_quantized.onnx were converted from the
+original isnetis.onnx (float32) to 16-bit float and dynamic uint8 weights by tools/build-model.py.

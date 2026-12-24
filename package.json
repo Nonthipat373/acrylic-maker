@@ -1,0 +1,29 @@
+{
+  "name": "acrylic-maker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "e2e": "node test/e2e.mjs",
+    "verify": "npm test && npm run build && npm run e2e && npm run e2e:auto",
+    "e2e:auto": "AI=auto node test/e2e.mjs && AI=wasm node test/e2e.mjs && AI=damaged node test/e2e.mjs"
+  },
+  "dependencies": {
+    "@fontsource/anuphan": "^5.3.1",
+    "@fontsource/kodchasan": "^5.3.1",
+    "@huggingface/transformers": "^4.3.2",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
