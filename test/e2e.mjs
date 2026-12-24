@@ -20,6 +20,13 @@ if (process.env.AI === 'missing') {
   site = join(dir, 'site');
   cpSync('dist', site, { recursive: true, filter: f => !f.includes('models') });
 }
+if (process.env.AI === 'phone') {
+  // iPhones refuse to set aside a big block of shared memory, however little of it is used. The simulator allows it.
+  site = join(dir, 'site');
+  cpSync('dist', site, { recursive: true });
+  const file = join(site, 'assets', readdirSync(join(site, 'assets')).find(f => /^ai\.cpu\.worker.*\.js$/.test(f)));
+  writeFileSync(file, `{const M=WebAssembly.Memory;WebAssembly.Memory=function(d){if(d.shared)throw new RangeError('Out of memory');return new M(d)};WebAssembly.Memory.prototype=M.prototype}\n` + readFileSync(file, 'utf8'));
+}
 const server = spawn('node_modules/.bin/vite', ['preview', '--outDir', site, '--port', PORT, '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 let said = '';
 for (const s of [server.stdout, server.stderr]) s.on('data', d => { said += d; });
@@ -77,7 +84,7 @@ try {
   if (process.env.AI === 'missing') {
     await upload('plain.jpg', 600, 800, `x.fillStyle='#fff';x.fillRect(0,0,600,800);x.fillStyle='#2b6cb0';x.beginPath();x.ellipse(300,400,200,300,0,0,7);x.fill()`, 'image/jpeg');
     assert.equal(await page.$eval('input[name=cut]:checked', e => e.value), 'colour', 'a plain backdrop is removed by colour instead');
-    assert.ok(await page.$eval('#error', e => !e.hidden), 'and the page says what happened');
+    assert.match(await page.$eval('#error', e => e.hidden ? '' : e.textContent), /โหลด.*Download/, 'and the page says what happened');
     assert.match(await page.$eval('#notes li', e => e.textContent), /กว้าง 8\d มม/);
     await upload('scene.jpg', 600, 800, `const g=x.createLinearGradient(0,0,600,800);g.addColorStop(0,'#f00');g.addColorStop(1,'#00f');x.fillStyle=g;x.fillRect(0,0,600,800)`, 'image/jpeg');
     assert.equal(await page.$eval('input[name=cut]:checked', e => e.value), 'none', 'anything else is kept whole');
@@ -98,8 +105,9 @@ try {
     writeFileSync(join(dir, 'busy.jpg'), Buffer.from(url.split(',')[1], 'base64'));
     await (await page.$('#file')).uploadFile(join(dir, 'busy.jpg'));
     const t = Date.now();
-    await page.waitForFunction(() => document.documentElement.dataset.cutter && document.querySelector('#busy').hidden, { timeout: 90_000 });
+    await page.waitForFunction(() => (document.documentElement.dataset.cutter || !document.querySelector('#error').hidden) && document.querySelector('#busy').hidden, { timeout: 90_000 });
     const took = Date.now() - t;
+    assert.equal(await page.$eval('#error', e => e.hidden ? '' : e.textContent), '', 'cut without a complaint');
     assert.equal(await page.$eval('input[name=cut]:checked', e => e.value), 'ai', 'a busy backdrop is cut automatically');
     const used = await page.evaluate(() => document.documentElement.dataset.cutter);
     if (process.env.AI !== 'auto') assert.equal(used, 'wasm');

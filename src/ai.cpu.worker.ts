@@ -1,9 +1,10 @@
-import * as ort from 'onnxruntime-web/wasm';
-import runtimeWasm from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
+import * as ort from 'onnxruntime-web-plain/wasm';
+import runtimeWasm from '../node_modules/onnxruntime-web-plain/dist/ort-wasm-simd.wasm?url';
 import { here, modelUrl, serve } from './ai';
 
-// The plain runtime: half the size of the one with WebGPU in it, which matters on a phone.
-ort.env.wasm.wasmPaths = { wasm: here(runtimeWasm) };
+// An older runtime on purpose. Later ones only come with shared memory, which sets 4 GB aside before it starts, and
+// iPhones answer that with "RangeError: Out of memory": https://github.com/microsoft/onnxruntime/issues/22086
+ort.env.wasm.wasmPaths = { 'ort-wasm-simd.wasm': here(runtimeWasm) };
 ort.env.wasm.numThreads = 1;
 
 const MODEL = modelUrl('model_uint8.onnx'), STORE = 'acrylic-maker', BYTES = 44.2e6;   // compressed responses carry no usable length
@@ -14,7 +15,8 @@ async function download(progress: (percent: number) => void): Promise<ArrayBuffe
   const kept = await store?.match(MODEL);
   if (kept) return kept.arrayBuffer();
   const res = await fetch(MODEL);
-  if (!res.ok) throw new Error(`${res.status} for the model`);
+  if (!res.ok) throw new Error(`${res.status}`);
+  if (res.headers.get('content-type')?.includes('html')) throw new Error('got a web page');   // a sign-in page of a public Wi-Fi
   let got = 0;
   const counted = new Response(res.body!.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
     transform(chunk, out) { progress((got += chunk.length) / BYTES * 100); out.enqueue(chunk); },
@@ -28,7 +30,8 @@ async function download(progress: (percent: number) => void): Promise<ArrayBuffe
 }
 
 serve('wasm', async progress => {
-  const net = await ort.InferenceSession.create(new Uint8Array(await download(progress)), { executionProviders: ['wasm'] }).catch(async e => {
+  const file = await download(progress).catch(e => { throw new Error(`Download: ${e.message}`); });
+  const net = await ort.InferenceSession.create(new Uint8Array(file), { executionProviders: ['wasm'] }).catch(async e => {
     await self.caches?.delete(STORE).catch(() => false);   // a bad copy would fail every time
     throw e;
   });

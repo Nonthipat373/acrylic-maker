@@ -110,7 +110,10 @@ async function separate(fresh = false) {
     catch (e) {
       if (id !== job) return;
       console.error(e);
-      error('ตัดอัตโนมัติไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วเลือก "ตัดอัตโนมัติ" อีกครั้ง หรือใช้ "ลบสีพื้น"');
+      const why = (e as Error).message.replace(/^(\w*Error: )+(?=\w+: )/, '').slice(0, 100);   // shown, so a photo of the screen tells us
+      error(why.includes('Download')
+        ? `โหลดตัวตัดพื้นหลังไม่ได้ เช็กอินเทอร์เน็ตแล้วรีเฟรชหน้านี้ หรือใช้ "ลบสีพื้น" (${why})`
+        : `ตัดอัตโนมัติไม่สำเร็จ เลือก "ตัดอัตโนมัติ" อีกครั้ง หรือใช้ "ลบสีพื้น" (${why})`);
       mode = mode === 'ai' ? secondChoice(source) : 'none';
       continue;
     }

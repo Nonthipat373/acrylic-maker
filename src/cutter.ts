@@ -29,7 +29,7 @@ function start(): Worker {
     if (onCpu && !jobs.size) stop();
     job?.ok(m);
   };
-  w.onerror = e => broken(new Error(e.message));
+  w.onerror = e => broken(new Error(e.message || 'Download: worker'));   // no message: the file itself is gone
   return w;
 }
 function stop() {
