@@ -30,11 +30,11 @@ button{font:500 15px/1.4 Anuphan,sans-serif;color:inherit;background:none;border
 button:disabled{opacity:.45;cursor:not-allowed}
 
 /* data-for lists the kinds a control belongs to. */
-[data-kind=standy] [data-for]:not([data-for~=standy]),[data-kind=charm] [data-for]:not([data-for~=charm]),[data-kind=cd] [data-for]:not([data-for~=cd]){display:none!important}
+[data-kind=standy] [data-for]:not([data-for~=standy]),[data-kind=charm] [data-for]:not([data-for~=charm]),[data-kind=cd] [data-for]:not([data-for~=cd]),[data-kind=plush] [data-for]:not([data-for~=plush]){display:none!important}
 .dots{display:flex;gap:8px}
 .dots label{position:relative;cursor:pointer}
 #title .kind{display:inline-flex;margin:4px 0 12px;background:#fff;box-shadow:0 4px 0 var(--lip);pointer-events:auto;color:var(--ink)}
-.pick.kind span{font-family:Kodchasan,sans-serif;font-weight:600;padding:8px 16px}
+.pick.kind span{font-family:Kodchasan,sans-serif;font-weight:600;padding:8px 13px}
 .pick.kind input:checked+span{background:var(--ink);color:#fff;box-shadow:none}
 .dots span{display:block;width:34px;height:34px;border-radius:50%;background:var(--c);border:2px solid color-mix(in oklab,var(--c) 82%,#000)}
 .dots input:checked+span{box-shadow:0 0 0 3px #fff,0 0 0 6px var(--ink)}
@@ -77,10 +77,11 @@ summary{cursor:pointer;margin:0}
 .files button:hover{background:var(--tint)}
 
 #sheet:not([hidden])~#title p{display:none}
-#sheet{position:absolute;inset:0;padding:130px 60px 140px;background:var(--paper)}
+#sheet{position:absolute;inset:0;padding:200px 60px 140px;background:var(--paper)}
 #app.tuning #sheet{padding-right:400px}
 #sheet svg{display:block;width:100%;height:100%;overflow:visible}
 #sheet #CutContour path{stroke:#d6007a;stroke-width:2px;vector-effect:non-scaling-stroke;fill:rgb(255 255 255/.4)}
+#sheet #Stitch path{stroke:var(--ink);stroke-width:1.5px;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
 #sheet .dim{font-family:Anuphan,sans-serif;font-weight:500;fill:var(--on)}
 
 .dropveil{position:absolute;inset:16px;display:none;place-items:center;border:4px dashed var(--ink);border-radius:28px;background:rgb(255 255 255/.82);font:700 44px Kodchasan,sans-serif;pointer-events:none}
@@ -92,7 +93,7 @@ summary{cursor:pointer;margin:0}
   h1 span{display:inline-block}
   #foot{bottom:max(18px,env(safe-area-inset-bottom));padding:0 12px}
   #title .kind{margin:2px 0 6px}
-  .pick.kind span{padding:6px 14px}
+  .pick.kind span{padding:6px clamp(6px,2.3vw,14px)}
   #dock,#hangers{width:100%;max-width:460px;gap:10px}
   #dock{display:grid;grid-template-columns:repeat(3,1fr)}
   #papers{grid-column:1/-1;grid-row:1;justify-content:space-between;padding:4px 10px}

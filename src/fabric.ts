@@ -1,0 +1,87 @@
+import * as T from 'three';
+
+export type Fabric = 'smooth' | 'short' | 'long';
+/** Length of the pile in mm and how many layers it takes to draw. */
+const PILE = { smooth: [0, 1], short: [1.3, 12], long: [4.6, 20] } as const;
+
+/**
+ * White fabric printed on one side. The pile is the skin drawn again and again a little further out, each time leaving
+ * less of every hair. Hairs carry the colour of the spot they grow from, which softens the print the way real pile does.
+ */
+export const fabric = new T.ShaderMaterial({
+  // Alpha only says how much of a pixel a hair covers. Written to the canvas it would let the page behind shine through.
+  alphaToCoverage: true, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.ZeroFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor,
+  uniforms: {
+    map: { value: null }, pile: { value: 1.7 }, layers: { value: 14 },
+    light: { value: new T.Vector3(0, 1, 0) }, shade: { value: new T.Color('#aab') },
+    dent: { value: new T.Vector4(0, 0, 0, 1) }, press: { value: new T.Vector3() },
+  },
+  vertexShader: `
+    uniform float pile, layers; uniform vec4 dent; uniform vec3 press;
+    attribute float seam;
+    varying vec3 p, n, v; varying vec2 at; varying float h, s, front, deep;
+    void main() {
+      // Outermost layer first, so what it covers need not be drawn.
+      h = layers < 2. ? 0. : 1. - float(gl_InstanceID) / (layers - 1.);
+      p = position; at = uv; s = seam; front = step(0., position.z);
+      vec3 m = normal, x = position, r = position - dent.xyz;
+      float g = exp(-dot(r, r) / (dent.w * dent.w));
+      x += press * g;
+      deep = max(0., -dot(press, m)) / dent.w * g;
+      vec3 slope = -2. * r / (dent.w * dent.w) * g;
+      m = normalize(m - dot(press, m) * (slope - m * dot(slope, m)));
+      // Hairs lie down in swirls.
+      float a = 2.6 * sin(p.x * .11 + p.y * .07 + 1.) + 2.2 * sin(p.y * .14 - p.x * .06 + p.z * .1);
+      vec3 lie = vec3(cos(a), sin(a), .2 * sin(a * 2.));
+      lie = normalize(lie - m * dot(lie, m) + 1e-4);
+      x += pile * (h * .5 * m + h * h * lie);
+      vec4 world = modelMatrix * vec4(x, 1.);
+      n = normalize(mat3(modelMatrix) * m);
+      v = normalize(cameraPosition - world.xyz);
+      gl_Position = projectionMatrix * viewMatrix * world;
+    }`,
+  fragmentShader: `
+    uniform sampler2D map; uniform float pile, layers; uniform vec3 light, shade;
+    varying vec3 p, n, v; varying vec2 at; varying float h, s, front, deep;
+    vec3 rnd(vec3 c) {
+      c = fract(c * vec3(.1031, .1030, .0973)); c += dot(c, c.yxz + 33.33);
+      return fract((c.xxy + c.yxx) * c.zyx);
+    }
+    void main() {
+      vec3 q = p / mix(.3, .62, step(3., pile)), base = floor(q - .5), who = vec3(.5);
+      float near = 9., cover = 1.;
+      for (int i = 0; i < 8; i++) {
+        vec3 c = base + vec3(i & 1, (i >> 1) & 1, i >> 2), r = rnd(c + 200.);
+        float d = length(c + .5 + (r - .5) * .9 - q);
+        if (d < near) { near = d; who = r; }
+      }
+      if (h > 0.) {
+        float thick = .62 * (1. - h / (.45 + .55 * who.x)), soft = fwidth(near) * .8 + .001;
+        cover = smoothstep(thick + soft, thick - soft, near);
+        if (cover < .1) discard;
+      }
+      vec4 ink = texture2D(map, at);
+      vec3 cloth = vec3(.93, .925, .915);
+      vec3 c = mix(cloth, ink.rgb * .96 + .012, ink.a * front * (.9 - .22 * h * who.y));
+      c *= 1. + (who.z - .5) * .1;
+      if (layers > 1.) c *= mix(.84, 1., sqrt(max(h, 0.)));
+      else c *= .97 + .05 * smoothstep(.2, .6, near);
+      vec3 m = normalize(n) * (gl_FrontFacing ? 1. : -1.);
+      float lit = clamp((dot(m, light) + .4) / 1.4, 0., 1.);
+      lit += (1. - lit) * .62 * pow(max(0., dot(m, v)), 1.6);        // some comes from the viewer, so the far side has a shape too
+      lit *= mix(.45, 1., smoothstep(0., 6., s)) * mix(.6, 1., smoothstep(-2., 18., p.y));
+      lit *= 1. - .5 * min(1., deep);              // less sky reaches the bottom of a dent
+      c *= mix(shade, vec3(1.08), smoothstep(0., .95, lit));
+      // Pile catches light where it is seen edge-on.
+      c += cloth * pow(1. - clamp(dot(m, v), 0., 1.), 3.) * .06 * (.3 + lit);
+      gl_FragColor = vec4(c, cover);
+      #include <colorspace_fragment>
+    }`,
+});
+
+export function setPile(f: Fabric) {
+  const [pile, layers] = PILE[f];
+  fabric.uniforms.pile.value = pile;
+  fabric.uniforms.layers.value = layers;
+  return layers;
+}

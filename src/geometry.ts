@@ -16,6 +16,11 @@ export interface CharmOptions {
   holeShift: number;    // -1..1, moves the hole away from the centre of mass
 }
 
+export interface PlushOptions {
+  height: number;       // finished height in mm
+  margin: number;       // plain fabric left around the artwork in mm
+}
+
 /** One cut sheet of acrylic. Millimetres, y up. */
 export interface Piece {
   outline: Pt[];
@@ -23,7 +28,7 @@ export interface Piece {
   width: number;
   height: number;
   centroid: Pt;         // centre of mass
-  bridged: boolean;     // separate pieces had to be joined with clear acrylic
+  bridged: boolean;     // separate pieces had to be joined with clear acrylic, or plain fabric
   hole?: number;        // radius of a hole at the origin
 }
 /** y=0 is the top face of the base, x=0 the tab centre. The outline includes the tab, the height does not. */
@@ -258,26 +263,26 @@ function clean(src: Mask, pixel: number): Art | null {
   return kept[pixel] = x1 < 0 ? null : { data, w, x0, y0, bw: x1 - x0 + 1, bh: y1 - y0 + 1, pixel };
 }
 
-/** Artwork mask to one solid blob with its margin, on a padded pixel grid with `extra` mm of room on top. */
-function solid(src: Mask, o: { size: number; margin: number }, longest: boolean, draft: boolean, extra = 0) {
+/** Artwork mask to one solid blob with its margin, on a padded pixel grid with `extra` mm of room on top. Inner corners are rounded to `round` mm. Pieces lying apart get joined, by strips at least `neck` margins wide. */
+function solid(src: Mask, o: { size: number; margin: number }, longest: boolean, draft: number, { extra = 0, round = 2.5, neck = 0 } = {}) {
   const full = clean(src, 1);
   if (!full) return null;
   const inner = Math.max(1, o.size - 2 * o.margin), side = longest ? Math.max(full.bw, full.bh) : full.bh;
-  // Pixels under 0.04 mm only cost time: a small piece with a wide margin would need millions. A draft makes do with 0.2 mm.
-  const { data, w: aw, x0, y0, bw, bh, pixel } = clean(src, Math.max(1, draft ? Math.ceil(.2 / (inner / side)) : Math.floor(.04 / (inner / side))))!;
+  // Pixels under 0.04 mm only cost time: a small piece with a wide margin would need millions. A draft makes do with pixels of `draft` mm.
+  const { data, w: aw, x0, y0, bw, bh, pixel } = clean(src, Math.max(1, draft ? Math.ceil(draft / (inner / side)) : Math.floor(.04 / (inner / side))))!;
   const mm = inner / side * pixel;              // mm per grid pixel
   const margin = o.margin / mm;
   const limit = Math.hypot(bw, bh);
 
   let grid!: Uint8Array, on!: Uint8Array, w = 0, h = 0, pad = 0, top = 0, bridged = false;
-  for (let r = 2.5 / mm; ; r *= 1.5) {
+  for (let r = round / mm; ; r *= 1.5) {
     pad = Math.ceil(margin + r) + 4;
     top = pad + Math.ceil(extra / mm);
     w = bw + 2 * pad; h = bh + pad + top;
     grid = new Uint8Array(w * h);
     for (let y = 0; y < bh; y++) grid.set(data.subarray((y + y0) * aw + x0, (y + y0) * aw + x0 + bw), (y + top) * w + pad);
     on = closeMask(grid, w, h, margin + r, r);
-    if (inOnePiece(on, w, h) || r > limit) break;
+    if (r > limit || (inOnePiece(on, w, h) && (!neck || inOnePiece(closeMask(grid, w, h, margin + r, r + neck / 2 * margin), w, h)))) break;
     bridged = true;
   }
 
@@ -304,7 +309,7 @@ const extent = (p: Pt[], axis: 0 | 1) => {
 
 /** Artwork with a round, drilled ear on top. */
 export function buildCharm(src: Mask, o: CharmOptions, draft = false): Charm | null {
-  const g = solid(src, o, true, draft, 12);
+  const g = solid(src, o, true, draft ? .2 : 0, { extra: 12 });
   if (!g) return null;
   const { on, w, h, mm } = g;
   const cx = Math.round(g.place(2 * EAR / mm, o.holeShift) - .5);
@@ -337,7 +342,7 @@ export function buildCharm(src: Mask, o: CharmOptions, draft = false): Charm | n
 export const hangAngle = (c: Charm) => Math.atan2(-c.centroid[0], -c.centroid[1]) * 180 / Math.PI;
 
 export function buildStandy(src: Mask, o: StandyOptions, draft = false): Standy | null {
-  const g = solid(src, { size: o.height, margin: o.margin }, false, draft);
+  const g = solid(src, { size: o.height, margin: o.margin }, false, draft ? .2 : 0);
   if (!g) return null;
   const { on, w, h, mm, left, right, bottom, bridged } = g;
 
@@ -374,13 +379,52 @@ export function buildStandy(src: Mask, o: StandyOptions, draft = false): Standy 
   };
 }
 
+/** Outline of a stuffed doll: fabric cannot follow tight corners, so they are filled in generously. y=0 is the lowest point, x=0 the middle. */
+export function buildPlush(src: Mask, o: PlushOptions, draft = false): Piece | null {
+  const g = solid(src, { size: o.height, margin: o.margin }, false, draft ? Math.max(.2, o.height / 300) : 0, { round: o.height * .07, neck: 1.6 });
+  if (!g) return null;
+  const px = largestContour(soften(g.on, g.w, g.h), g.w, g.h);
+  if (px.length < 8) return null;
+  const ox = (g.left + g.right) / 2, oy = px.reduce((n, p) => Math.max(n, p[1]), 0);
+  const ring: Pt[] = px.map(([x, y]) => [(x - ox) * g.mm, (oy - y) * g.mm]);
+  if (area(ring) < 0) ring.reverse();
+  const outline = simplify([...ring, ring[0]], .03).slice(0, -1);
+  return { outline, art: g.art(ox, oy), width: extent(outline, 0), height: extent(outline, 1), centroid: centroidOf(outline), bridged: g.bridged };
+}
+
+/** Which points of a grid lie inside an outline: the first at (x0, y0), then every `step` mm right and up. */
+export function fillShape(p: Pt[], x0: number, y0: number, step: number, w: number, h: number): Uint8Array {
+  const on = new Uint8Array(w * h);
+  for (let j = 0; j < h; j++) {
+    const y = y0 + j * step, cuts: number[] = [];
+    for (let i = 0, k = p.length - 1; i < p.length; k = i++)
+      if ((p[i][1] > y) !== (p[k][1] > y)) cuts.push(p[i][0] + (p[k][0] - p[i][0]) * (y - p[i][1]) / (p[k][1] - p[i][1]));
+    cuts.sort((a, b) => a - b);
+    for (let c = 0; c + 1 < cuts.length; c += 2)
+      on.fill(1, j * w + Math.min(w, Math.max(0, Math.ceil((cuts[c] - x0) / step))), j * w + Math.min(w, Math.max(0, Math.floor((cuts[c + 1] - x0) / step) + 1)));
+  }
+  return on;
+}
+
+/** The outline moved outward by `by` mm, to about a tenth of a millimetre. */
+export function grow(p: Pt[], by: number): Pt[] {
+  const xs = p.map(q => q[0]), ys = p.map(q => q[1]), step = Math.max(.25, (Math.max(...ys) - Math.min(...ys)) / 500), pad = by + 5 * step;
+  const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad;
+  const w = Math.ceil((Math.max(...xs) + pad - x0) / step) + 1, h = Math.ceil((Math.max(...ys) + pad - y0) / step) + 1;
+  const ring = largestContour(soften(dilate(fillShape(p, x0, y0, step, w, h), w, h, by / step), w, h), w, h).map(([x, y]): Pt => [x0 + x * step, y0 + y * step]);
+  if (area(ring) < 0) ring.reverse();
+  return simplify([...ring, ring[0]], .05).slice(0, -1);
+}
+
 export interface Kinds {
   standy: { options: StandyOptions; shape: Standy };
   charm: { options: CharmOptions; shape: Charm };
+  plush: { options: PlushOptions; shape: Piece };
 }
+const BUILD = { standy: buildStandy, charm: buildCharm, plush: buildPlush };
 /** A draft is several times quicker and up to a few tenths of a millimetre off: fine on screen, never for a file. */
 export const build = <K extends keyof Kinds>(kind: K, src: Mask, o: Kinds[K]['options'], draft = false) =>
-  (kind === 'charm' ? buildCharm(src, o as CharmOptions, draft) : buildStandy(src, o as StandyOptions, draft)) as Kinds[K]['shape'] | null;
+  (BUILD[kind] as (src: Mask, o: Kinds[K]['options'], draft: boolean) => Kinds[K]['shape'] | null)(src, o, draft);
 
 export type BaseShape = 'circle' | 'rounded';
 export interface Base { shape: BaseShape; w: number; d: number; r: number; slotW: number; slotD: number }

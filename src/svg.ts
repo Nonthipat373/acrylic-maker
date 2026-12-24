@@ -1,5 +1,5 @@
 import { caseSize } from './cdcase';
-import type { Base, Charm, Piece, Pt, Standy } from './geometry';
+import { grow, type Base, type Charm, type Piece, type Pt, type Standy } from './geometry';
 
 const n = (v: number) => +v.toFixed(3);
 export const pathOf = (p: Pt[], dx: number, dy: number) =>
@@ -16,7 +16,7 @@ const slotPath = (b: Base, cx: number, cy: number) =>
   `M${n(cx - b.slotW / 2)} ${n(cy - b.slotD / 2)}h${n(b.slotW)}v${n(b.slotD)}h${n(-b.slotW)}Z`;
 
 /** Everything on one sheet: the printed pieces, what else is cut, and what to call it on screen. */
-export interface Sheet { w: number; h: number; prints: Print[]; cuts: string[]; labels: { x: number; text: string }[] }
+export interface Sheet { w: number; h: number; prints: Print[]; cuts: string[]; labels: { x: number; text: string }[]; stitches?: string[] }
 /** A printed piece: its outline and where the whole picture lands. */
 interface Print { path: string; x: number; y: number; w: number; h: number }
 const GAP = 8, EDGE = 8;
@@ -58,13 +58,29 @@ export function caseSheet(width: number): Sheet {
   };
 }
 
+/** Fabric left outside the seam, in mm. */
+export const SEAM = 7;
+/** Two pieces of fabric, bigger than the finished doll by `stretch` because they have to reach around the filling. */
+export function plushSheet(s: Piece, stretch: number): Sheet {
+  const line = s.outline.map(([x, y]): Pt => [x * stretch, y * stretch]), cut = grow(line, SEAM), back = (p: Pt[]) => p.map(([x, y]): Pt => [-x, y]);
+  const xs = cut.map(p => p[0]), ys = cut.map(p => p[1]), left = Math.min(...xs), right = Math.max(...xs), top = Math.max(...ys);
+  const w = right - left, h = top - Math.min(...ys), oy = EDGE + top, ox = EDGE - left, bx = EDGE + w + GAP + right, a = s.art;
+  return {
+    w: EDGE * 2 + 2 * w + GAP, h: EDGE * 2 + h,
+    prints: [{ path: pathOf(cut, ox, oy), x: a.x * stretch + ox, y: oy - a.y * stretch, w: a.w * stretch, h: a.h * stretch }],
+    cuts: [pathOf(back(cut), bx, oy)],
+    stitches: [pathOf(line, ox, oy), pathOf(back(line), bx, oy)],
+    labels: [{ x: EDGE + w / 2, text: `ด้านหน้า ${w.toFixed(0)} × ${h.toFixed(0)} มม.` }, { x: EDGE + w + GAP + w / 2, text: 'ด้านหลัง' }],
+  };
+}
+
 /** Print-shop file: real millimetres, separate named layers for print, white ink and cut. Paper needs no white ink. */
-export function cutSheet({ w, h, prints, cuts }: Sheet, art: string, white?: string): string {
+export function cutSheet({ w, h, prints, cuts, stitches }: Sheet, art: string, white?: string): string {
   const id = (i: number) => `body${i || ''}`;
   const layer = (name: string, href: string, rest = '') => prints.map((p, i) =>
     `<g id="${name}${i || ''}"${rest} clip-path="url(#${id(i)})"><image x="${n(p.x)}" y="${n(p.y)}" width="${n(p.w)}" height="${n(p.h)}" preserveAspectRatio="none" href="${href}"/></g>\n`).join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(w)}mm" height="${n(h)}mm" viewBox="0 0 ${n(w)} ${n(h)}">
 <defs>${prints.map((p, i) => `<clipPath id="${id(i)}"><path d="${p.path}"/></clipPath>`).join('')}</defs>
 ${white ? layer('White', white, ' style="display:none"') : ''}${layer('Print', art)}<g id="CutContour" fill="none" stroke="#ff00ff" stroke-width="0.1">${[...prints.map(p => p.path), ...cuts].map(d => `<path d="${d}"/>`).join('')}</g>
-</svg>`;
+${stitches ? `<g id="Stitch" fill="none" stroke="#0066ff" stroke-width="0.3" stroke-dasharray="3 2">${stitches.map(d => `<path d="${d}"/>`).join('')}</g>\n` : ''}</svg>`;
 }

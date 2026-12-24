@@ -10,11 +10,13 @@ import { METALS, type Hanger } from './hanger';
 import { caseSize } from './cdcase';
 import { canvas, contentBox, COVER, coverOf, cutAi, cutColour, load, maskOf, secondChoice, silhouette, suggest, type Box, type CutMode } from './image';
 import { cutting } from './device';
+import type { Fabric } from './fabric';
 import type { Finish } from './finish';
 import { mainColour, papers, type Paper } from './palette';
+import { FEW, puff } from './plush';
 import { exactShape, shapeOf } from './shapes';
 import { Stage } from './stage';
-import { caseSheet, charmSheet, cutSheet, standySheet, type Sheet } from './svg';
+import { caseSheet, charmSheet, cutSheet, plushSheet, SEAM, standySheet, type Sheet } from './svg';
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 const num = (id: string) => +$<HTMLInputElement>(id).value;
@@ -28,9 +30,10 @@ let art: HTMLCanvasElement;
 let artUrl = '';
 let mask: Mask;
 let sheets: Paper[] = [];
-let made: Sheet | null = null;
+let made: (() => Sheet) | null = null;       // what the files hold, worked out when someone wants to see it
+let wide = 0;                               // the whole picture as printed, in mm
 let main = '#f0c25a';
-type Kind = 'standy' | 'charm' | 'cd';
+type Kind = 'standy' | 'charm' | 'cd' | 'plush';
 let kind: Kind = 'standy';
 let box: Box;                          // part of the picture that goes on a CD cover
 let cover: HTMLCanvasElement;
@@ -178,8 +181,10 @@ function fit() {
   const covered = tray.height ? tray.top : dock.top;
   document.documentElement.style.setProperty('--dock', `${H - covered + 16}px`);
   const panel = $('panel').hidden ? null : $('panel').getBoundingClientRect();
+  // With the panel open the piece moves over, and the row of kinds would cover it unless there is room to keep clear of both.
+  const kinds = $('title').querySelector('.kind')!.getBoundingClientRect().right;
   stage.setInsets({
-    top: narrow ? head.bottom : 0, left: 0,
+    top: narrow ? head.bottom : 0, left: panel && !narrow && panel.left - kinds > 380 ? kinds : 0,
     right: panel && !narrow ? innerWidth - panel.left : 0,
     bottom: H - (panel && narrow ? panel.top : covered),
   });
@@ -201,7 +206,7 @@ function schedule() {
 /** `exact` waits for the final outline; otherwise a draft may stand in for a moment. */
 function rebuild(exact = false) {
   if (!mask) return;
-  const notes = { standy: makeStandy, charm: makeCharm, cd: makeCd }[kind](exact);
+  const notes = { standy: makeStandy, charm: makeCharm, cd: makeCd, plush: makePlush }[kind](exact);
   for (const id of ['saveSvg', 'savePng', 'saveShot']) $<HTMLButtonElement>(id).disabled = !notes;
   if (!notes || !made) {
     made = null;
@@ -212,7 +217,7 @@ function rebuild(exact = false) {
   }
   if ($('error').textContent?.startsWith('ไม่เหลือ')) error(null);
   drawSheet();
-  const dpi = (kind === 'cd' ? cropped : art.width) / made.prints[0].w * 25.4;
+  const dpi = (kind === 'cd' ? cropped : art.width) / wide * 25.4;
   if (dpi < 150) notes.push([`รูปละเอียดแค่ ${dpi.toFixed(0)} dpi พิมพ์แล้วอาจแตก ใช้รูปใหญ่ขึ้นหรือลดขนาด`, true]);
   $('notes').replaceChildren(...notes.map(([text, warn]) => {
     const li = document.createElement('li');
@@ -228,7 +233,7 @@ function makeStandy(exact: boolean): Notes | null {
   const s = (exact ? exactShape : shapeOf)('standy', mask, { height: num('height'), margin: num('margin'), thickness: t, tabWidth: num('tabWidth'), tabShift: num('tabShift') / 100 }, rebuild);
   if (!s) return null;
   const b = buildBase(radio('base') as BaseShape, num('baseSize'), s.tabWidth, t);
-  made = standySheet(s, b, t);
+  made = () => standySheet(s, b, t); wide = s.art.w;
   stage.buildStandy(s, b, t);
   const list: Notes = [[`ตัวสูง ${s.height.toFixed(0)} มม. กว้าง ${s.width.toFixed(0)} มม. ช่องเสียบ ${b.slotW.toFixed(2)} × ${b.slotD.toFixed(2)} มม.`, false]];
   if (tipAngle(s, b, t) < 10) list.push(['ล้มง่าย เพิ่มความกว้างฐานหรือลดความสูง', true]);
@@ -239,12 +244,30 @@ function makeStandy(exact: boolean): Notes | null {
 function makeCharm(exact: boolean): Notes | null {
   const c = (exact ? exactShape : shapeOf)('charm', mask, { size: num('height'), margin: num('margin'), holeShift: num('holeShift') / 100 }, rebuild);
   if (!c) return null;
-  made = charmSheet(c);
+  made = () => charmSheet(c); wide = c.art.w;
   stage.buildCharm(c, +radio('thickness'), radio('hanger') as Hanger);
   const lean = Math.abs(hangAngle(c));
   const list: Notes = [[`สูง ${c.height.toFixed(0)} มม. กว้าง ${c.width.toFixed(0)} มม. รวมหู รูห้อย ${(c.hole * 2).toFixed(1)} มม.`, false]];
   if (lean > 6) list.push([`ห้อยแล้วเอียงราว ${lean.toFixed(0)} องศา เลื่อนรูกลับมาที่ 0% ถ้าอยากให้ตรง`, true]);
   if (c.bridged) list.push(BRIDGED);
+  return list;
+}
+let slid = -Infinity, refine = 0;      // when a slider last moved
+function makePlush(exact: boolean): Notes | null {
+  const s = (exact ? exactShape : shapeOf)('plush', mask, { height: num('height'), margin: num('border') }, rebuild);
+  if (!s) return null;
+  const moving = !exact && performance.now() - slid < 120;
+  clearTimeout(refine);
+  if (moving) refine = window.setTimeout(() => { if (kind === 'plush') rebuild(); }, 130);
+  const body = puff(s.outline, num('puff') / 100, moving ? FEW : undefined);
+  made = () => plushSheet(s, body.stretch); wide = s.art.w * body.stretch;
+  stage.buildPlush(s, body);
+  const list: Notes = [
+    [`ตุ๊กตาสูง ${s.height.toFixed(0)} มม. กว้าง ${s.width.toFixed(0)} มม. หนาราว ${(body.depth * 2).toFixed(0)} มม.`, false],
+    [`แพตเทิร์นใหญ่กว่าตัวจริง ${((body.stretch - 1) * 100).toFixed(0)}% เผื่อผ้าโค้งตามใย และเผื่อตะเข็บ ${SEAM} มม. ผ้าแต่ละชนิดยืดไม่เท่ากัน ลองเย็บด้วยผ้าเหลือก่อน`, false],
+    ['เย็บตามเส้นประโดยหันด้านลายเข้าหากัน เว้นช่องด้านล่างราว 4 ซม. ไว้กลับผ้าและยัดใย', false],
+  ];
+  if (s.bridged) list.push(['รูปมีหลายชิ้นแยกกัน จึงเชื่อมด้วยผ้าขาวให้เป็นตัวเดียว', false]);
   return list;
 }
 let cropped = 0;                       // picture pixels across the cover
@@ -259,7 +282,7 @@ function makeCd(): Notes {
     cropped = COVER / r.scale;
     stage.setCover(cover, colours[1]);
   }
-  made = caseSheet(width);
+  made = () => caseSheet(width); wide = size.cover;
   stage.buildCd(width, radio('hanger') as Hanger);
   return [
     [`กล่องกว้าง ${width} มม. สูง ${size.height.toFixed(0)} มม. ปก ${size.cover.toFixed(1)} × ${size.cover.toFixed(1)} มม.`, false],
@@ -274,15 +297,16 @@ function drawSheet() {
     const from = art;
     from.toBlob(b => { if (b && from === art && !artUrl) { artUrl = URL.createObjectURL(b); drawSheet(); } });
   }
-  $('sheet').innerHTML = kind === 'cd' ? cutSheet(made, cover.toDataURL('image/png')) : cutSheet(made, artUrl, artUrl);
+  const sheet = made();
+  $('sheet').innerHTML = kind === 'cd' ? cutSheet(sheet, cover.toDataURL('image/png')) : cutSheet(sheet, artUrl, kind === 'plush' ? undefined : artUrl);
   const svg = $('sheet').querySelector('svg')!;
   // Artwork shows above the translucent sheet on screen; the exported file is untouched.
   svg.prepend(svg.querySelector('#CutContour')!);
-  for (const { x, text } of made.labels) {
+  for (const { x, text } of sheet.labels) {
     const el = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    el.setAttribute('x', `${x}`); el.setAttribute('y', `${made.h}`);
+    el.setAttribute('x', `${x}`); el.setAttribute('y', `${sheet.h}`);
     el.setAttribute('text-anchor', 'middle'); el.setAttribute('class', 'dim');
-    el.style.fontSize = `${Math.max(made.w, made.h) / 38}px`;
+    el.style.fontSize = `${Math.max(sheet.w, sheet.h) / 38}px`;
     el.textContent = text;
     svg.append(el);
   }
@@ -300,21 +324,24 @@ function save(blob: Blob | null, suffix: string) {
 $('saveSvg').onclick = () => {
   rebuild(true);
   if (!made) return;
-  const svg = kind === 'cd' ? cutSheet(made, cover.toDataURL('image/png')) : cutSheet(made, art.toDataURL('image/png'), silhouette(art).toDataURL('image/png'));
-  save(new Blob([svg], { type: 'image/svg+xml' }), kind === 'cd' ? 'cover.svg' : 'cut.svg');
+  // White ink goes under a print on clear acrylic; paper and cloth are white already.
+  const white = kind === 'cd' || kind === 'plush' ? undefined : silhouette(art).toDataURL('image/png');
+  const svg = cutSheet(made(), (kind === 'cd' ? cover : art).toDataURL('image/png'), white);
+  save(new Blob([svg], { type: 'image/svg+xml' }), { standy: 'cut.svg', charm: 'cut.svg', cd: 'cover.svg', plush: 'pattern.svg' }[kind]);
 };
 $('savePng').onclick = () => kind === 'cd' ? cover.toBlob(b => save(b, 'cover.png')) : art.toBlob(b => save(b, 'art.png'));
-$('saveShot').onclick = async () => save(await stage.shot(), { standy: 'standy.png', charm: 'keychain.png', cd: 'cd.png' }[kind]);
+$('saveShot').onclick = async () => save(await stage.shot(), { standy: 'standy.png', charm: 'keychain.png', cd: 'cd.png', plush: 'plush.png' }[kind]);
 
 for (const r of document.querySelectorAll<HTMLInputElement>('input[type=range]')) {
   const show = () => { r.parentElement!.querySelector('output')!.textContent = [r.value, r.dataset.unit].filter(Boolean).join(' '); };
   show();
-  r.addEventListener('input', () => { show(); if (r.id !== 'tolerance') schedule(); });
+  r.addEventListener('input', () => { show(); slid = performance.now(); if (r.id !== 'tolerance') schedule(); });
   r.addEventListener('show', show);
 }
 $('tolerance').addEventListener('change', () => separate());
 document.querySelectorAll('input[name=cut]').forEach(r => r.addEventListener('change', () => separate()));
 document.querySelectorAll('input[name=finish]').forEach(r => r.addEventListener('change', () => stage.setFinish(radio('finish') as Finish)));
+document.querySelectorAll('input[name=fabric]').forEach(r => r.addEventListener('change', () => stage.setFabric(radio('fabric') as Fabric)));
 $('tune').onclick = () => {
   const open = !!$('panel').hidden;
   $('panel').hidden = !open;
@@ -327,7 +354,7 @@ document.querySelectorAll('input[name=metal]').forEach(r => r.addEventListener('
 document.querySelectorAll('input[name=hanger]').forEach(r => r.addEventListener('change', () => { useMetal(); rebuild(); stage.dropIn(); }));
 
 // Each kind remembers its own size: a good standy is twice as tall as a good charm.
-const SIZES = { standy: { min: 40, max: 250, value: 120 }, charm: { min: 30, max: 100, value: 60 }, cd: { min: 35, max: 80, value: 50 } };
+const SIZES = { standy: { min: 40, max: 250, value: 120 }, charm: { min: 30, max: 100, value: 60 }, cd: { min: 35, max: 80, value: 50 }, plush: { min: 60, max: 300, value: 100 } };
 document.querySelectorAll('input[name=kind]').forEach(r => r.addEventListener('change', () => {
   const was = kind, size = $<HTMLInputElement>('height');
   kind = radio('kind') as Kind;

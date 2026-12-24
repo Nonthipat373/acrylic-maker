@@ -2,10 +2,12 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildCase, LID, LUG } from './cdcase';
+import { fabric, setPile, type Fabric } from './fabric';
 import { discSheen, film, glare, type Finish } from './finish';
 import { hangAngle, type Base, type Charm, type Piece, type Pt, type Standy } from './geometry';
 import { buildHanger, buildRack, type Hanger, type Metal } from './hanger';
 import type { Paper } from './palette';
+import type { Puffed } from './plush';
 
 export interface Insets { top: number; right: number; bottom: number; left: number }
 const FRAME = 16, DROP = 420;
@@ -38,6 +40,8 @@ export class Stage {
   private charm: { body: T.Group; lean: number } | null = null;
   /** CD case lid: 0 shut, 1 open, on its way from one to the other. */
   private lid: { group: T.Group; width: number; open: number; goal: number; at: number } | null = null;
+  private unseen = new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+  private doll: { size: number; mesh: T.Mesh<T.InstancedBufferGeometry>; landed: boolean; push: T.Vector3 } | null = null;
   private drop = 0;
   private kick = 0;
   /** Charm in motion: angle and speed of the hanger, then of the acrylic relative to it. */
@@ -103,7 +107,7 @@ export class Stage {
     const blank = document.createElement('canvas');
     blank.width = blank.height = 1;
     if (!this.cover.map) this.setCover(blank, '#fff');
-    const all = new T.Group().add(buildCase(50, this.caseLook()).body, buildHanger('strap', 3, this.metal, this.cord).group, buildRack(-90, 0, this.rack));
+    const all = new T.Group().add(buildCase(50, this.caseLook()).body, buildHanger('strap', 3, this.metal, this.cord).group, buildRack(-90, 0, this.rack), new T.Mesh(new T.PlaneGeometry(), fabric));
     void this.renderer.compileAsync(all, this.camera, this.scene).catch(() => {}).then(() => all.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose(); }));
   }
   private caseLook() {
@@ -130,6 +134,14 @@ export class Stage {
     this.pool.material.opacity = p.dark ? .16 : .4;
     this.edge.opacity = p.dark ? .42 : .55;
     film.uniforms.strength.value = p.dark ? .8 : 1;
+    // The paper throws its colour back at the shaded side of cloth.
+    fabric.uniforms.shade.value.set(p.paper).lerp(new T.Color('#fff'), .4).multiplyScalar(p.dark ? .45 : .52);
+    this.draw();
+  }
+
+  setFabric(f: Fabric) {
+    const layers = setPile(f);
+    if (this.doll) this.doll.mesh.geometry.instanceCount = layers;
     this.draw();
   }
 
@@ -155,8 +167,16 @@ export class Stage {
       if (!hit) return;
       let onCase = false;
       this.charm?.body.traverse(o => { onCase ||= o === hit.object; });
+      if (this.doll) this.aimDent(this.figure.worldToLocal(hit.point), ray.ray.direction);
       this.poke(hit.point.x > 0 ? -1 : 1, onCase);
     });
+  }
+  /** Where a finger goes into the doll, and which way. */
+  private aimDent(at: T.Vector3, way: T.Vector3) {
+    const { size, push } = this.doll!;
+    fabric.uniforms.dent.value.set(at.x, at.y, at.z, size * .17);
+    push.copy(way).multiplyScalar(size * .19);
+    this.doll!.landed = false;
   }
   /** Metal parts and cord of the charm hanger. */
   setMetal(m: Metal, cord: string) {
@@ -167,7 +187,7 @@ export class Stage {
     this.draw();
   }
 
-  /** A standy rocks in its slot when flicked; a charm swings away from the finger; a CD case also opens or shuts. */
+  /** A standy rocks in its slot when flicked; a charm swings away from the finger; a CD case also opens or shuts; a doll gives way. */
   poke(push = 1, onCase = true) {
     const now = performance.now();
     if (this.lid && onCase) {
@@ -220,7 +240,9 @@ export class Stage {
     this.casts = [];
     this.charm = null;
     this.lid = null;
+    this.doll = null;
     this.middle = 0;
+    this.figure.scale.setScalar(1);
     this.figure.position.set(0, 0, 0);
     this.figure.rotation.set(0, 0, 0);
   }
@@ -233,10 +255,7 @@ export class Stage {
     body.renderOrder = 3;
 
     const flat = new T.ShapeGeometry(shape, 20);
-    const pos = flat.attributes.position, uv = flat.attributes.uv;
-    const { width: tw, height: th } = this.texture!.image as HTMLCanvasElement;
-    const inset = (v: number, size: number) => (v * (size - 2 * FRAME) + FRAME) / size;
-    for (let i = 0; i < pos.count; i++) uv.setXY(i, inset((pos.getX(i) - s.art.x) / s.art.w, tw), inset(1 + (pos.getY(i) - s.art.y) / s.art.h, th));
+    this.layPrint(flat, s);
     const art = new T.Mesh(flat, this.print);
     art.renderOrder = 2;
     art.castShadow = true;
@@ -248,6 +267,21 @@ export class Stage {
     sheen.userData.film = true;
     to.add(body, art, sheen);
     this.castHaze(to, flat);
+  }
+
+  /**
+   * Texture coordinates that put the picture where it belongs on the piece, seen from the front. Cloth takes the print
+   * along as it curves away, by `wrap` times the depth, instead of having it smeared down its sides.
+   */
+  private layPrint(on: T.BufferGeometry, { art }: Piece, wrap = 0) {
+    const pos = on.attributes.position, nor = on.attributes.normal, uv = new T.BufferAttribute(new Float32Array(pos.count * 2), 2);
+    const { width: tw, height: th } = this.texture!.image as HTMLCanvasElement;
+    const inset = (v: number, size: number) => (v * (size - 2 * FRAME) + FRAME) / size;
+    for (let i = 0; i < pos.count; i++) {
+      const slip = wrap * pos.getZ(i), x = pos.getX(i) - slip * nor.getX(i), y = pos.getY(i) - slip * nor.getY(i);
+      uv.setXY(i, inset((x - art.x) / art.w, tw), inset(1 + (y - art.y) / art.h, th));
+    }
+    on.setAttribute('uv', uv);
   }
 
   /** Clear acrylic throws only a faint shadow, so it is drawn flat on the floor by itself. */
@@ -353,6 +387,28 @@ export class Stage {
     this.settle(-thickness - .05, 0, s.height, Math.max(s.width, b.w));
   }
 
+  buildPlush(s: Piece, p: Puffed) {
+    this.clear();
+    const skin = new T.InstancedBufferGeometry();
+    skin.setAttribute('position', new T.BufferAttribute(p.position, 3));
+    skin.setAttribute('seam', new T.BufferAttribute(p.seam, 1));
+    skin.setIndex(new T.BufferAttribute(p.index, 1));
+    skin.computeVertexNormals();
+    this.layPrint(skin, s, .33);
+    skin.instanceCount = fabric.uniforms.layers.value;
+    fabric.uniforms.map.value = this.texture;
+    const mesh = new T.Mesh(skin, fabric);
+    mesh.frustumCulled = false;
+    // The shadow needs the skin once, not every layer of the pile.
+    const once = new T.BufferGeometry().setAttribute('position', skin.attributes.position).setIndex(skin.index);
+    const shadow = new T.Mesh(once, this.unseen);
+    shadow.castShadow = true;
+    this.figure.add(mesh, shadow);
+    this.doll = { size: Math.max(s.width, s.height), mesh, landed: true, push: new T.Vector3() };
+    this.settle(-.05, 0, s.height, s.width, p.depth);
+    fabric.uniforms.light.value.copy(this.aim).normalize();
+  }
+
   /** Fits the whole standy, keeping the direction the user is looking from. */
   private frame(size?: [number, number]) {
     const { clientWidth, clientHeight } = this.canvas.parentElement!;
@@ -382,6 +438,7 @@ export class Stage {
     if (this.charm) return this.poke(1, false);
     this.drop = performance.now();
     this.kick = this.drop + DROP;
+    if (this.doll) this.doll.landed = true;
     this.draw();
   }
 
@@ -426,7 +483,8 @@ export class Stage {
       const k = this.drop ? Math.min(1, Math.max(0, (now - this.drop) / DROP)) : 1;
       this.figure.position.y = (1 - k * k) * this.high * .5;
       if (k === 1) this.drop = 0;
-      this.figure.rotation.x = t > 0 ? .11 * Math.exp(-3.6 * t) * Math.sin(21 * t) : 0;
+      if (this.doll) this.squash(t);
+      else this.figure.rotation.x = t > 0 ? .11 * Math.exp(-3.6 * t) * Math.sin(21 * t) : 0;
       if (t > 1.6) this.kick = 0;
     }
 
@@ -435,6 +493,16 @@ export class Stage {
     const flatten = new T.Matrix4().set(1, -x / y, 0, x / y * g, 0, 0, 0, g, 0, -z / y, 1, z / y * g, 0, 0, 0, 1);
     for (const c of this.casts) { c.mesh.matrix.multiplyMatrices(flatten, c.of.matrixWorld); c.mesh.matrixWorldNeedsUpdate = true; }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Soft things give: flat on landing, or in where a finger went, then wobble back. */
+  private squash(t: number) {
+    const { landed, push } = this.doll!, IN = .13, k = t > 0 ? Math.exp(-4.2 * t) : 0;
+    const flat = (landed ? .16 : .035) * k * Math.sin(16 * t);
+    this.figure.scale.set(1 + flat * .5, 1 - flat, 1 + flat * .5);
+    const dent = landed || t <= 0 ? 0 : t < IN ? Math.sin(t / IN * Math.PI / 2) : Math.exp(-5 * (t - IN)) * Math.cos(12 * (t - IN));
+    fabric.uniforms.press.value.copy(push).multiplyScalar(dent);
+    this.figure.rotation.x = landed ? 0 : .1 * Math.sign(push.z) * k * Math.sin(9 * t);
   }
 
   /** A portrait picture sized for sharing, whatever the window looks like. */
@@ -458,10 +526,13 @@ export class Stage {
 
 /** Soft pool of light on the paper around the standy. */
 function glow() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const x = c.getContext('2d')!, g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
-  for (let i = 0; i <= 10; i++) g.addColorStop(i / 10, `rgb(255 255 255/${(.5 + .5 * Math.cos(Math.PI * i / 10)).toFixed(3)})`);
-  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
-  return new T.CanvasTexture(c);
+  // Straight from numbers: Safari sprinkles coloured dots over whatever comes out of a 2D canvas, to hinder tracking.
+  const N = 256, rgba = new Uint8Array(N * N * 4).fill(255);
+  for (let i = 0; i < N * N; i++) {
+    const r = Math.min(1, Math.hypot(i % N + .5 - N / 2, Math.floor(i / N) + .5 - N / 2) / (N / 2));
+    rgba[i * 4 + 3] = Math.round(255 * (.5 + .5 * Math.cos(Math.PI * r)));
+  }
+  const t = new T.DataTexture(rgba, N, N);
+  t.magFilter = T.LinearFilter; t.minFilter = T.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  return t;
 }

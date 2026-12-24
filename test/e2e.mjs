@@ -1,4 +1,4 @@
-// Drives the built site in real Chrome. SHOTS=dir keeps screenshots, KIND=charm|cd runs only the keychain or the CD case,
+// Drives the built site in real Chrome. SHOTS=dir keeps screenshots, KIND=charm|cd|plush runs only the keychain, the CD case or the doll,
 // AI=auto|wasm|phone|damaged|missing runs only the automatic cut-out: on the GPU if there is one, on the CPU,
 // the way a phone does it, with a damaged GPU model that must fall back to the CPU, or with no model at all.
 import { spawn } from 'node:child_process';
@@ -77,7 +77,7 @@ try {
 
   const calm = v => page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: v }]);
   // Only the scene between the title and the tray, inside the focus ring: Chrome may redraw a control's edge a shade differently.
-  const look = async () => page.screenshot({ clip: { x: 360, y: 8, width: 700, height: Math.floor((await rect('#hangers')).top) - 16 }, encoding: 'base64' });
+  const look = async (tray = '#hangers') => page.screenshot({ clip: { x: 384, y: 8, width: 676, height: Math.floor((await rect(tray)).top) - 16 }, encoding: 'base64' });
   const rect = s => page.$eval(s, e => { const { left, top, right, bottom, width } = e.getBoundingClientRect(); return { left, top, right, bottom, width }; });
 
   await ready();
@@ -256,7 +256,7 @@ try {
     await pick('kind', 'cd'); await sleep(400);
     await shot('10-cd');
     assert.equal(await page.$eval('#height', e => e.value), '50');
-    assert.ok((await rect('#title .kind')).right < 360, 'three kinds fit beside the scene');
+    assert.ok((await rect('#title .kind')).right < 380, 'the kinds fit beside the scene');
 
     // A tap on the case opens it and the next one shuts it; a tap on the rack only swings it.
     const shut = await look();
@@ -331,6 +331,91 @@ try {
     assert.deepEqual([...outside], [], 'everything comes from this site');
     assert.deepEqual(problems, []);
     console.log('cd ok');
+  } else if (process.env.KIND === 'plush') {
+    const scene = () => look('#dock');
+    await sleep(2500);                     // the first standy drops in and settles
+    await calm('reduce');
+    const standy = await scene();
+    await pick('kind', 'plush'); await sleep(500);
+    assert.equal(await page.$eval('#height', e => e.value), '100');
+    assert.equal((await rect('#hangers')).width, 0, 'no hangers for a doll');
+    assert.equal(await page.$eval('input[name=finish]', e => e.offsetParent), null, 'no acrylic finish on fabric');
+    const seen = new Map();
+    for (const f of ['smooth', 'long', 'short']) {
+      await pick('fabric', f); await sleep(300);
+      const now = await scene();
+      for (const [other, was] of seen) assert.ok(was !== now, `${f} looks like ${other}`);
+      seen.set(f, now);
+      await shot('14-plush-' + f);
+    }
+
+    // A finger leaves a dent that fills again, and the doll ends up as it was.
+    const rest = seen.get('short');
+    const settled = async (why, like = rest) => { for (let i = 0; await scene() !== like; i++) { assert.ok(i < 40, why); await sleep(200); } };
+    await calm('no-preference');
+    await page.mouse.click(660, 330);
+    assert.ok(await scene() !== rest, 'a poke moves the doll');
+    await shot('15-plush-poked');
+    await settled('the dent never fills');
+    await page.focus('#view'); await page.keyboard.press('Enter'); await sleep(60);
+    assert.ok(await scene() !== rest, 'Enter pokes too');
+    await settled('never comes to rest');
+    await page.mouse.click(660, 330); await sleep(60);
+    await calm('reduce');
+    await pick('kind', 'standy');
+    await settled('something of the squeezed doll is left in the standy', standy);
+    await pick('kind', 'plush');
+
+    await page.setViewport({ width: 1200, height: 800 });
+    await page.click('#tune'); await page.$eval('#make', e => { e.open = true; }); await sleep(300);
+    assert.ok((await rect('#panel')).bottom <= (await rect('#dock')).top, 'the tray covers the panel');
+    await upload('drop.png', 1000, 1250, `x.fillStyle='#2b6cb0';x.beginPath();x.ellipse(500,625,300,600,0,0,7);x.fill()`, 'image/png');
+    const thick = async () => +(await page.$eval('#notes li', e => e.textContent)).match(/หนาราว (\d+)/)[1];
+    const at = {};
+    for (const v of [20, 100, 60]) { await slide('puff', v); await sleep(400); at[v] = await thick(); }
+    console.log('filling to thickness, mm', JSON.stringify(at));
+    assert.ok(at[20] < at[60] && at[60] < at[100], 'more filling, thicker doll');
+    await shot('16-plush-panel');
+    await page.click('#saveShot');
+    const picture = await file('drop-plush.png');
+    assert.equal(picture.readUInt32BE(20), 1350);
+    if (shots) writeFileSync(join(shots, 'saved-plush.png'), picture);
+
+    // The pattern: a printed front and a blank back, both with a seam, the same when saved in the middle of a drag.
+    await slide('height', 120); await slide('border', 10); await sleep(700);
+    await page.click('#saveSvg');
+    const pattern = (await file('drop-pattern.svg')).toString(); rmSync(join(dir, 'drop-pattern.svg'));
+    await page.evaluate(() => {
+      const e = document.querySelector('#height');
+      for (const v of [90, 120]) { e.value = v; e.dispatchEvent(new Event('input')); }
+      return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => { document.querySelector('#saveSvg').click(); r(); })));
+    });
+    assert.ok((await file('drop-pattern.svg')).toString() === pattern, 'files always hold the exact outline');
+    assert.equal(pattern.match(/data:image\/png/g).length, 1, 'one print, no white ink');
+    const [cuts, seams] = await page.evaluate(svg => {
+      const box = document.createElement('div'); box.innerHTML = svg; document.body.append(box);
+      const sizes = ['#CutContour path', '#Stitch path'].map(q => [...box.querySelectorAll(q)].map(p => p.getBBox().height)); box.remove(); return sizes;
+    }, pattern);
+    console.log('pattern heights, mm: cut', JSON.stringify(cuts), 'seam', JSON.stringify(seams));
+    assert.equal(cuts.length, 2); assert.equal(seams.length, 2);
+    assert.ok(seams[0] > 120 && seams[0] < 200, 'flat fabric is bigger than the stuffed doll');
+    for (const i of [0, 1]) assert.ok(Math.abs(cuts[i] - seams[i] - 14) < .6, 'the seam allowance is 7 mm all around');
+    await pick('view', 'sheet'); await sleep(300);
+    assert.ok((await rect('#sheet svg')).top >= (await rect('#title .kind')).bottom, 'the pattern starts below the title');
+    await shot('17-plush-sheet');
+    await pick('view', '3d'); await page.click('#tune');
+
+    for (const [width, height, room] of [[390, 844, 280], [360, 740, 220], [320, 568, 120]]) {
+      await page.setViewport({ width, height, deviceScaleFactor: 2 }); await sleep(400);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      const kinds = await rect('#title .kind'), dock = await rect('#dock'), title = await rect('#title');
+      assert.ok(kinds.right <= width && dock.left >= 0 && dock.right <= width, `everything fits in ${width} px`);
+      assert.ok(dock.top - title.bottom > room, `only ${dock.top - title.bottom} px left for the doll at ${width} px`);
+      await shot('18-plush-' + width);
+    }
+    assert.deepEqual([...outside], [], 'everything comes from this site');
+    assert.deepEqual(problems, []);
+    console.log('doll ok');
   } else {
   await shot('1-demo');
   const still = await page.screenshot({ encoding: 'base64' });
