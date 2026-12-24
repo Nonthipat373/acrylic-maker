@@ -30,7 +30,10 @@ const shapes: Record<string, Mask> = {
 describe('buildPlush', () => {
   for (const [name, m] of Object.entries(shapes)) for (const margin of [2, 6, 16]) it(`${name}, border ${margin}: the asked height, white all around the print`, () => {
     const s = buildPlush(m, { height: 100, margin })!;
-    expect(Math.abs(s.height - 100)).toBeLessThan(.6);
+    expect(s.height).toBeCloseTo(100, 6);
+    // Thinning out the points may cost 0.03 mm on either side.
+    expect(Math.abs(span(s.outline, 1) - 100)).toBeLessThan(.0601);
+    expect(Math.abs(span(s.outline, 0) - s.width)).toBeLessThan(.0601);
     expect(Math.min(...s.outline.map(p => p[1]))).toBeCloseTo(0, 1);
     expect(area(s.outline)).toBeGreaterThan(0);
     let least = Infinity;
@@ -66,9 +69,8 @@ describe('buildPlush', () => {
     for (const m of Object.values(shapes)) {
       const rough = build('plush', m, { height, margin }, true)!, exact = build('plush', m, { height, margin })!;
       expect(rough.bridged).toBe(exact.bridged);
-      expect(Math.abs(rough.width - exact.width)).toBeLessThan(height * .012);
-      expect(Math.abs(rough.height - exact.height)).toBeLessThan(height * .012);
-      expect(Math.abs(rough.art.x - exact.art.x)).toBeLessThan(height * .012);
+      expect([rough.width, rough.height, rough.art]).toEqual([exact.width, exact.height, exact.art]);
+      for (const [x, y] of rough.outline) expect(Math.abs(depthIn(exact.outline, x, y))).toBeLessThan(height * .012);
     }
   });
 });
@@ -97,6 +99,31 @@ describe('puff', () => {
       edges.add(key);
     }
     for (const key of edges) if (!edges.has(key % N * N + Math.floor(key / N))) throw new Error('a hole in the skin');
+  });
+
+  for (const [name, m] of Object.entries(shapes)) it(`${name}: the print never folds over itself, whatever the size and filling`, () => {
+    for (const height of [60, 100, 180, 300]) for (const fullness of [.2, .6, 1]) for (const cells of [undefined, FEW]) {
+      const { index, print, seam, position } = puff(buildPlush(m, { height, margin: 6 })!.outline, fullness, cells);
+      const twice = (from: ArrayLike<number>, wide: number, k: number) => {
+        const [a, b, c] = [index[k] * wide, index[k + 1] * wide, index[k + 2] * wide];
+        return (from[b] - from[a]) * (from[c + 1] - from[a + 1]) - (from[b + 1] - from[a + 1]) * (from[c] - from[a]);
+      };
+      let folded = 0, all = 0;
+      for (let k = 0; k < index.length / 2; k += 3) { all += twice(position, 3, k); if (twice(print, 2, k) < -1e-3) folded -= twice(print, 2, k); }
+      expect(folded / all).toBeLessThan(.0005);
+      seam.forEach((s, i) => { if (!s && (print[i * 2] !== position[i * 3] || print[i * 2 + 1] !== position[i * 3 + 1])) throw new Error('the print moved at the seam'); });
+    }
+  });
+
+  it('has the same shape at every size', () => {
+    const o = buildPlush(shapes['stick figure'], { height: 100, margin: 6 })!.outline, big = o.map(([x, y]): Pt => [x * 3, y * 3]);
+    const a = puff(o, .6), b = puff(big, .6);
+    expect(b.position).toHaveLength(a.position.length);
+    let off = 0;
+    a.position.forEach((v, i) => { off = Math.max(off, Math.abs(b.position[i] - 3 * v)); });
+    a.print.forEach((v, i) => { off = Math.max(off, Math.abs(b.print[i] - 3 * v)); });
+    expect(off).toBeLessThan(.05);
+    expect(b.stretch).toBeCloseTo(a.stretch, 3);
   });
 
   it('more filling makes it deeper and takes more fabric', () => {

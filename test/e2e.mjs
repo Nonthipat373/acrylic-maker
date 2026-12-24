@@ -337,7 +337,8 @@ try {
     await calm('reduce');
     const standy = await scene();
     await pick('kind', 'plush'); await sleep(500);
-    assert.equal(await page.$eval('#height', e => e.value), '100');
+    assert.equal(await page.$eval('input[name=fabric]:checked', e => e.value), 'smooth');
+    const plain = await scene();
     assert.equal((await rect('#hangers')).width, 0, 'no hangers for a doll');
     assert.equal(await page.$eval('input[name=finish]', e => e.offsetParent), null, 'no acrylic finish on fabric');
     const seen = new Map();
@@ -348,6 +349,8 @@ try {
       seen.set(f, now);
       await shot('14-plush-' + f);
     }
+
+    assert.ok(seen.get('smooth') === plain, 'the fabric on screen is the one that is ticked');
 
     // A finger leaves a dent that fills again, and the doll ends up as it was.
     const rest = seen.get('short');
@@ -370,6 +373,7 @@ try {
     await page.click('#tune'); await page.$eval('#make', e => { e.open = true; }); await sleep(300);
     assert.ok((await rect('#panel')).bottom <= (await rect('#dock')).top, 'the tray covers the panel');
     await upload('drop.png', 1000, 1250, `x.fillStyle='#2b6cb0';x.beginPath();x.ellipse(500,625,300,600,0,0,7);x.fill()`, 'image/png');
+    assert.deepEqual(await page.$$eval('#panel input[type=range]', l => l.filter(e => e.offsetParent).map(e => e.id)), ['border', 'puff'], 'a doll has a border and a filling to adjust, no height');
     const thick = async () => +(await page.$eval('#notes li', e => e.textContent)).match(/หนาราว (\d+)/)[1];
     const at = {};
     for (const v of [20, 100, 60]) { await slide('puff', v); await sleep(400); at[v] = await thick(); }
@@ -382,12 +386,12 @@ try {
     if (shots) writeFileSync(join(shots, 'saved-plush.png'), picture);
 
     // The pattern: a printed front and a blank back, both with a seam, the same when saved in the middle of a drag.
-    await slide('height', 120); await slide('border', 10); await sleep(700);
+    await slide('border', 10); await sleep(700);
     await page.click('#saveSvg');
     const pattern = (await file('drop-pattern.svg')).toString(); rmSync(join(dir, 'drop-pattern.svg'));
     await page.evaluate(() => {
-      const e = document.querySelector('#height');
-      for (const v of [90, 120]) { e.value = v; e.dispatchEvent(new Event('input')); }
+      const e = document.querySelector('#border');
+      for (const v of [4, 10]) { e.value = v; e.dispatchEvent(new Event('input')); }
       return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => { document.querySelector('#saveSvg').click(); r(); })));
     });
     assert.ok((await file('drop-pattern.svg')).toString() === pattern, 'files always hold the exact outline');
@@ -398,7 +402,7 @@ try {
     }, pattern);
     console.log('pattern heights, mm: cut', JSON.stringify(cuts), 'seam', JSON.stringify(seams));
     assert.equal(cuts.length, 2); assert.equal(seams.length, 2);
-    assert.ok(seams[0] > 120 && seams[0] < 200, 'flat fabric is bigger than the stuffed doll');
+    assert.ok(seams[0] > 100 && seams[0] < 170, 'flat fabric is bigger than the stuffed doll');
     for (const i of [0, 1]) assert.ok(Math.abs(cuts[i] - seams[i] - 14) < .6, 'the seam allowance is 7 mm all around');
     await pick('view', 'sheet'); await sleep(300);
     assert.ok((await rect('#sheet svg')).top >= (await rect('#title .kind')).bottom, 'the pattern starts below the title');

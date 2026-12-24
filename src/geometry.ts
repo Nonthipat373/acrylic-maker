@@ -299,7 +299,7 @@ function solid(src: Mask, o: { size: number; margin: number }, longest: boolean,
   };
   /** Rect of the source image when grid point (ox, oy) becomes the origin. */
   const art = (ox: number, oy: number) => ({ x: (pad - x0 - .5 - ox) * mm, y: (oy - (top - y0 - .5)) * mm, w: src.w / pixel * mm, h: src.h / pixel * mm });
-  return { grid, on, w, h, mm, left, right, bottom, bridged, place, art };
+  return { grid, on, w, h, mm, left, right, bottom, bridged, place, art, full, scale: inner / side };
 }
 
 const extent = (p: Pt[], axis: 0 | 1) => {
@@ -385,11 +385,14 @@ export function buildPlush(src: Mask, o: PlushOptions, draft = false): Piece | n
   if (!g) return null;
   const px = largestContour(soften(g.on, g.w, g.h), g.w, g.h);
   if (px.length < 8) return null;
-  const ox = (g.left + g.right) / 2, oy = px.reduce((n, p) => Math.max(n, p[1]), 0);
-  const ring: Pt[] = px.map(([x, y]) => [(x - ox) * g.mm, (oy - y) * g.mm]);
+  // The size is known beforehand: the artwork and its border. Fitted to that, the doll does not twitch by a pixel at every step of a slider.
+  const { full: { x0, y0, bw, bh }, scale } = g, width = bw * scale + 2 * o.margin, height = bh * scale + 2 * o.margin;
+  const xs = px.map(p => p[0]), ys = px.map(p => p[1]), left = Math.min(...xs), top = Math.min(...ys), kx = width / extent(px, 0), ky = height / extent(px, 1);
+  const ring: Pt[] = px.map(([x, y]) => [(x - left) * kx - width / 2, height - (y - top) * ky]);
   if (area(ring) < 0) ring.reverse();
   const outline = simplify([...ring, ring[0]], .03).slice(0, -1);
-  return { outline, art: g.art(ox, oy), width: extent(outline, 0), height: extent(outline, 1), centroid: centroidOf(outline), bridged: g.bridged };
+  const art = { x: -(x0 + bw / 2) * scale, y: (y0 + bh) * scale + o.margin, w: src.w * scale, h: src.h * scale };
+  return { outline, art, width, height, centroid: centroidOf(outline), bridged: g.bridged };
 }
 
 /** Which points of a grid lie inside an outline: the first at (x0, y0), then every `step` mm right and up. */

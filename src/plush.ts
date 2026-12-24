@@ -5,11 +5,14 @@ export interface Puffed {
   position: Float32Array;
   index: Uint32Array;
   seam: Float32Array;     // how far each point is from the seam
+  print: Float32Array;    // x and y of the spot in the flat picture that ends up at each point
   front: number;          // points belonging to the front
   depth: number;          // from the middle to the frontmost point
   stretch: number;        // how much bigger flat fabric has to be to reach around the filling
 }
 const CELLS = 112;
+/** Cloth takes the print along as it curves away, by this much of the depth, instead of having it smeared down its sides. */
+const WRAP = .33;
 /** Enough while a slider moves, in about a third of the time. */
 export const FEW = 64;
 
@@ -33,7 +36,7 @@ export function puff(outline: Pt[], fullness: number, cells = CELLS): Puffed {
   const on = fillShape(outline, x0, y0, step, w, h);
 
   // Distance to the seam and the nearest point on it, for a band of grid points on both sides.
-  const BAND = 5 * step, far = new Float32Array(w * h).fill(BAND), qx = new Float32Array(w * h), qy = new Float32Array(w * h);
+  const BAND = Math.max(right - left, high - low) * .045, far = new Float32Array(w * h).fill(BAND), qx = new Float32Array(w * h), qy = new Float32Array(w * h);
   for (let i = 0, k = outline.length - 1; i < outline.length; k = i++) {
     const [ax, ay] = outline[k], dx = outline[i][0] - ax, dy = outline[i][1] - ay, len2 = dx * dx + dy * dy || 1;
     const u0 = Math.max(0, Math.ceil((Math.min(ax, ax + dx) - BAND - x0) / step)), u1 = Math.min(w - 1, Math.floor((Math.max(ax, ax + dx) + BAND - x0) / step));
@@ -59,21 +62,25 @@ export function puff(outline: Pt[], fullness: number, cells = CELLS): Puffed {
     swell[i] += over * ((swell[i + 1] + swell[i - 1] + swell[i + w] + swell[i - w] + even) * share[k] - swell[i]);
   }
 
-  const pos: number[] = [], seam: number[] = [], ids = new Int32Array(w * h).fill(-1), cross = new Map<number, number>();
+  const pos: number[] = [], seam: number[] = [], print: number[] = [], tall = high - low, ids = new Int32Array(w * h).fill(-1), cross = new Map<number, number>();
   let depth = 0;
   for (const i of inner) {
     let x = x0 + i % w * step, y = y0 + Math.floor(i / w) * step, d = far[i], z = 2 * fullness * Math.sqrt(swell[i]);
-    // Lumpy filling, and puckers where the fabric is gathered into the seam.
-    z *= 1 + .05 * noise(x / 13, y / 13);
+    // Which way the plain shape falls off, times its depth. The lumps below are left out: they would fold the print over itself.
+    const beyond = (s: number) => on[i + s] ? swell[i + s] : -swell[i] * far[i + s] / Math.max(far[i], .2 * (far[i] + far[i + s]));
+    const gx = fullness * fullness * (beyond(1) - beyond(-1)) / step, gy = fullness * fullness * (beyond(w) - beyond(-w)) / step;
+    let slip = WRAP / Math.sqrt(1 + (gx * gx + gy * gy) / (z * z));
+    // Lumpy filling, and puckers where the fabric is gathered into the seam. They grow with the doll, so every size has the same shape.
+    z *= 1 + .05 * noise(x / tall / .13, y / tall / .13);
     if (d < BAND) {
-      z *= 1 + .2 * noise(x / 4.5, y / 4.5) * (1 - d / BAND);
+      z *= 1 + .2 * noise(x / tall / .045, y / tall / .045) * (1 - d / BAND);
       // The skin turns over sharply at the seam, so points are drawn towards it.
       const near = (d / BAND) ** .7;
-      x = qx[i] + (x - qx[i]) * near; y = qy[i] + (y - qy[i]) * near; z *= Math.sqrt(near); d *= near;
+      x = qx[i] + (x - qx[i]) * near; y = qy[i] + (y - qy[i]) * near; z *= Math.sqrt(near); d *= near; slip *= Math.sqrt(near);
     }
     depth = Math.max(depth, z);
     ids[i] = seam.length;
-    pos.push(x, y, z); seam.push(d);
+    pos.push(x, y, z); seam.push(d); print.push(x + slip * gx, y + slip * gy);
   }
   /** The point where the seam crosses the grid line from an inside point to an outside one. */
   const edge = (a: number, b: number) => {
@@ -83,7 +90,7 @@ export function puff(outline: Pt[], fullness: number, cells = CELLS): Puffed {
     if (id === undefined) {
       const t = far[a] / (far[a] + far[b] || 1), ax = a % w, ay = Math.floor(a / w);
       cross.set(key, id = seam.length);
-      pos.push(x0 + (ax + t * (b % w - ax)) * step, y0 + (ay + t * (Math.floor(b / w) - ay)) * step, 0); seam.push(0);
+      pos.push(x0 + (ax + t * (b % w - ax)) * step, y0 + (ay + t * (Math.floor(b / w) - ay)) * step, 0); seam.push(0); print.push(pos[id * 3], pos[id * 3 + 1]);
     }
     return id;
   };
@@ -109,17 +116,12 @@ export function puff(outline: Pt[], fullness: number, cells = CELLS): Puffed {
     flat += nz; skin += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, nz);
   }
 
-  // It sits: the lowest part gives way under the weight.
-  const give = (high - low) * .09;
   const front = seam.length, position = new Float32Array(front * 6), index = new Uint32Array(tris.length * 2);
-  for (let i = 0; i < front; i++) {
-    const y = pos[i * 3 + 1] - low, soft = Math.max(0, 1 - y / give);
-    position.set([pos[i * 3], y + (soft * soft - 1) * give * .45, pos[i * 3 + 2]], i * 3);
-    position.set([position[i * 3], position[i * 3 + 1], -pos[i * 3 + 2]], (front + i) * 3);
-  }
+  position.set(pos);
+  for (let i = 0; i < front; i++) position.set([pos[i * 3], pos[i * 3 + 1], -pos[i * 3 + 2]], (front + i) * 3);
   for (let k = 0; k < tris.length; k += 3) {
     index.set([tris[k], tris[k + 1], tris[k + 2]], k);
     index.set([tris[k] + front, tris[k + 2] + front, tris[k + 1] + front], tris.length + k);
   }
-  return { position, index, seam: Float32Array.from([...seam, ...seam]), front, depth, stretch: Math.sqrt(skin / flat) };
+  return { position, index, seam: Float32Array.from([...seam, ...seam]), print: Float32Array.from([...print, ...print]), front, depth, stretch: Math.sqrt(skin / flat) };
 }

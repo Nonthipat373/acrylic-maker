@@ -43,10 +43,10 @@
     </fieldset>
 
     <fieldset class="group"><legend>รูปทรง</legend>
-      <label class="slide"><span><span data-for="standy plush">ความสูง</span><span data-for="charm">ขนาดด้านยาว</span><span data-for="cd">ความกว้างกล่อง</span></span><output></output><input type="range" id="height" min="40" max="250" value="120" data-unit="มม."></label>
+      <label class="slide" data-for="standy charm cd"><span><span data-for="standy">ความสูง</span><span data-for="charm">ขนาดด้านยาว</span><span data-for="cd">ความกว้างกล่อง</span></span><output></output><input type="range" id="height" min="40" max="250" value="120" data-unit="มม."></label>
       <label class="slide" data-for="standy charm"><span>ขอบใสรอบรูป</span><output></output><input type="range" id="margin" min="1" max="8" step="0.5" value="3" data-unit="มม."></label>
       <label class="slide" data-for="plush"><span>ขอบผ้าขาวรอบลาย</span><output></output><input type="range" id="border" min="2" max="16" value="6" data-unit="มม."></label>
-      <label class="slide" data-for="plush"><span>ยัดใย</span><output></output><input type="range" id="puff" min="20" max="100" value="60" data-unit="%"></label>
+      <label class="slide" data-for="plush"><span>ยัดใยเพิ่ม</span><output></output><input type="range" id="puff" min="20" max="100" value="60" data-unit="%"></label>
       <div class="row" data-for="standy charm"><span id="thickLabel">ความหนา</span>
         <div class="pick" role="radiogroup" aria-labelledby="thickLabel">
           <label><input type="radio" name="thickness" value="2"><span>2 มม.</span></label>
@@ -109,8 +109,8 @@
       <label class="slab upload"><input type="file" id="file" accept="image/*"><span id="uploadText">ใส่รูปของคุณ</span></label>
       <fieldset id="papers" class="dots"><legend class="sr">สีฉาก</legend></fieldset>
       <fieldset class="pick finish" data-for="plush"><legend class="sr">เนื้อผ้า</legend>
-        <label><input type="radio" name="fabric" value="smooth"><span>ผ้าเรียบ</span></label>
-        <label><input type="radio" name="fabric" value="short" checked><span>ขนสั้น</span></label>
+        <label><input type="radio" name="fabric" value="smooth" checked><span>ผ้าเรียบ</span></label>
+        <label><input type="radio" name="fabric" value="short"><span>ขนสั้น</span></label>
         <label><input type="radio" name="fabric" value="long"><span>ขนฟู</span></label>
       </fieldset>
       <fieldset class="pick finish" data-for="standy charm cd"><legend class="sr">เนื้ออะคริลิก</legend>

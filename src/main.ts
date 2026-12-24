@@ -341,6 +341,7 @@ for (const r of document.querySelectorAll<HTMLInputElement>('input[type=range]')
 $('tolerance').addEventListener('change', () => separate());
 document.querySelectorAll('input[name=cut]').forEach(r => r.addEventListener('change', () => separate()));
 document.querySelectorAll('input[name=finish]').forEach(r => r.addEventListener('change', () => stage.setFinish(radio('finish') as Finish)));
+stage.setFabric(radio('fabric') as Fabric);   // a browser may bring back the last choice on its own
 document.querySelectorAll('input[name=fabric]').forEach(r => r.addEventListener('change', () => stage.setFabric(radio('fabric') as Fabric)));
 $('tune').onclick = () => {
   const open = !!$('panel').hidden;
@@ -354,7 +355,7 @@ document.querySelectorAll('input[name=metal]').forEach(r => r.addEventListener('
 document.querySelectorAll('input[name=hanger]').forEach(r => r.addEventListener('change', () => { useMetal(); rebuild(); stage.dropIn(); }));
 
 // Each kind remembers its own size: a good standy is twice as tall as a good charm.
-const SIZES = { standy: { min: 40, max: 250, value: 120 }, charm: { min: 30, max: 100, value: 60 }, cd: { min: 35, max: 80, value: 50 }, plush: { min: 60, max: 300, value: 100 } };
+const SIZES = { standy: { min: 40, max: 250, value: 120 }, charm: { min: 30, max: 100, value: 60 }, cd: { min: 35, max: 80, value: 50 }, plush: { min: 100, max: 100, value: 100 } };   // dolls have no slider for it
 document.querySelectorAll('input[name=kind]').forEach(r => r.addEventListener('change', () => {
   const was = kind, size = $<HTMLInputElement>('height');
   kind = radio('kind') as Kind;

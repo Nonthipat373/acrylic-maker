@@ -269,16 +269,13 @@ export class Stage {
     this.castHaze(to, flat);
   }
 
-  /**
-   * Texture coordinates that put the picture where it belongs on the piece, seen from the front. Cloth takes the print
-   * along as it curves away, by `wrap` times the depth, instead of having it smeared down its sides.
-   */
-  private layPrint(on: T.BufferGeometry, { art }: Piece, wrap = 0) {
-    const pos = on.attributes.position, nor = on.attributes.normal, uv = new T.BufferAttribute(new Float32Array(pos.count * 2), 2);
+  /** Texture coordinates that put the picture where it belongs on the piece: straight through it, or at the given x and y for each point. */
+  private layPrint(on: T.BufferGeometry, { art }: Piece, at?: Float32Array) {
+    const pos = on.attributes.position, uv = new T.BufferAttribute(new Float32Array(pos.count * 2), 2);
     const { width: tw, height: th } = this.texture!.image as HTMLCanvasElement;
     const inset = (v: number, size: number) => (v * (size - 2 * FRAME) + FRAME) / size;
     for (let i = 0; i < pos.count; i++) {
-      const slip = wrap * pos.getZ(i), x = pos.getX(i) - slip * nor.getX(i), y = pos.getY(i) - slip * nor.getY(i);
+      const x = at ? at[i * 2] : pos.getX(i), y = at ? at[i * 2 + 1] : pos.getY(i);
       uv.setXY(i, inset((x - art.x) / art.w, tw), inset(1 + (y - art.y) / art.h, th));
     }
     on.setAttribute('uv', uv);
@@ -394,7 +391,8 @@ export class Stage {
     skin.setAttribute('seam', new T.BufferAttribute(p.seam, 1));
     skin.setIndex(new T.BufferAttribute(p.index, 1));
     skin.computeVertexNormals();
-    this.layPrint(skin, s, .33);
+    this.layPrint(skin, s, p.print);
+    fabric.uniforms.size.value = s.height / 100;
     skin.instanceCount = fabric.uniforms.layers.value;
     fabric.uniforms.map.value = this.texture;
     const mesh = new T.Mesh(skin, fabric);
