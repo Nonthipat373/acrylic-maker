@@ -181,7 +181,7 @@ export function buildHanger(kind: Hanger, thickness: number, metal: T.Material, 
 }
 
 /** Display rack: a rod that rises behind the charm and bends forward to (0, hook, 0). */
-export function buildRack(floor: number, hook: number, material: T.Material): T.Group {
+export function buildRack(floor: number, hook: number, material: T.Material, foot = material): T.Group {
   const rack = new T.Group();
   const back = -26;
   const rod = new T.CatmullRomCurve3([[floor, back], [floor + (hook - floor) * .5, back], [hook - 8, back], [hook + 3, back + 4], [hook + 7, back + 12], [hook + 3.5, -6], [hook, 0], [hook + .8, 5], [hook + 3.4, 8]]
@@ -191,6 +191,6 @@ export function buildRack(floor: number, hook: number, material: T.Material): T.
     new T.SphereGeometry(ROD * 1.5, 18, 14).translate(0, hook + 3.6, 8.4),
     new T.CylinderGeometry(17, 18, 3, 64).translate(0, floor + 1.5, back),
   ];
-  for (const g of parts) { const m = new T.Mesh(g, material); m.castShadow = true; rack.add(m); }
+  parts.forEach((g, i) => { const m = new T.Mesh(g, i === 2 ? foot : material); m.castShadow = true; rack.add(m); });
   return rack;
 }

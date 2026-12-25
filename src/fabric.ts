@@ -9,16 +9,23 @@ const PILE = { smooth: [0, 1], short: [1.3, 12], long: [4.6, 20] } as const;
  * less of every hair. Hairs carry the colour of the spot they grow from, which softens the print the way real pile does.
  * Everything grows with the doll (`size` is its height in 100 mm), so nothing crawls over it while someone drags the height.
  * Only the pile grows slower: small dolls look fluffier, but keep their face.
+ * In a room (see room.ts) a doll takes its light from there: the sun through the window and the shadows of what stands around it.
  */
-export const fabric = new T.ShaderMaterial({
+export const newFabric = (inRoom = false) => new T.ShaderMaterial({
+  lights: inRoom, defines: inRoom ? { ROOM: '' } : {},
   // Alpha only says how much of a pixel a hair covers. Written to the canvas it would let the page behind shine through.
   alphaToCoverage: true, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.ZeroFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor,
   uniforms: {
+    ...(inRoom && T.UniformsUtils.clone(T.UniformsLib.lights)),
     map: { value: null }, pile: { value: 0 }, layers: { value: 1 }, size: { value: 1 },
     light: { value: new T.Vector3(0, 1, 0) }, shade: { value: new T.Color('#aab') },
     dent: { value: new T.Vector4(0, 0, 0, 1) }, press: { value: new T.Vector3() },
   },
   vertexShader: `
+    #ifdef ROOM
+    #include <common>
+    #include <shadowmap_pars_vertex>
+    #endif
     uniform float pile, layers, size; uniform vec4 dent; uniform vec3 press;
     attribute float seam;
     varying vec3 p, n, v; varying vec2 at; varying float h, s, front, deep;
@@ -42,8 +49,16 @@ export const fabric = new T.ShaderMaterial({
       n = normalize(mat3(modelMatrix) * m);
       v = normalize(cameraPosition - world.xyz);
       gl_Position = projectionMatrix * viewMatrix * world;
+      #if defined(ROOM) && NUM_SPOT_LIGHT_COORDS > 0
+      vSpotLightCoord[0] = spotLightMatrix[0] * (world + vec4(n * 3., 0.));
+      #endif
     }`,
   fragmentShader: `
+    #ifdef ROOM
+    #include <common>
+    #include <lights_pars_begin>
+    #include <shadowmap_pars_fragment>
+    #endif
     uniform sampler2D map; uniform float pile, layers, size; uniform vec3 light, shade;
     varying vec3 p, n, v; varying vec2 at; varying float h, s, front, deep;
     vec3 rnd(vec3 c) {
@@ -70,6 +85,17 @@ export const fabric = new T.ShaderMaterial({
       if (layers > 1.) c *= mix(.84, 1., sqrt(max(h, 0.)));
       else c *= .97 + .05 * smoothstep(.2, .6, near);
       vec3 m = normalize(n) * (gl_FrontFacing ? 1. : -1.);
+      #ifdef ROOM
+      float form = mix(.78, 1.04, smoothstep(0., 6., s / size)) * mix(.88, 1., smoothstep(-2., 14., p.y / size)) * (.86 + .14 * max(0., dot(m, v)));
+      vec3 day = getHemisphereLightIrradiance(hemisphereLights[0], (viewMatrix * vec4(m, 0.)).xyz) * form;
+      #if NUM_SPOT_LIGHT_COORDS > 0
+      vec4 sunAt = vSpotLightCoord[0];
+      day += spotLights[0].color * max(0., dot(m, light)) * texture2D(spotLightMap[0], sunAt.xy / sunAt.w).r
+        * getShadow(spotShadowMap[0], spotLightShadows[0].shadowMapSize, 1., -.002, 1., sunAt) * smoothstep(-2., 5., s / size);
+      #endif
+      day *= 1. - .5 * min(1., deep);
+      c *= day * RECIPROCAL_PI * (layers > 1. ? 1.24 : 1.1);
+      #else
       float lit = clamp((dot(m, light) + .4) / 1.4, 0., 1.);
       lit += (1. - lit) * .62 * pow(max(0., dot(m, v)), 1.6);        // some comes from the viewer, so the far side has a shape too
       lit *= mix(.45, 1., smoothstep(0., 6., s / size)) * mix(.6, 1., smoothstep(-2., 18., p.y / size));
@@ -77,13 +103,15 @@ export const fabric = new T.ShaderMaterial({
       c *= mix(shade, vec3(1.08), smoothstep(0., .95, lit));
       // Pile catches light where it is seen edge-on.
       c += cloth * pow(1. - clamp(dot(m, v), 0., 1.), 3.) * .06 * (.3 + lit);
+      #endif
       gl_FragColor = vec4(c, cover);
       #include <colorspace_fragment>
     }`,
 });
 
-export function setPile(f: Fabric) {
-  const [pile, layers] = PILE[f];
+/** From further away `share` of the layers will do. */
+export function setPile(fabric: T.ShaderMaterial, f: Fabric, share = 1) {
+  const pile = PILE[f][0], layers = Math.ceil(PILE[f][1] * share);
   fabric.uniforms.pile.value = pile;
   fabric.uniforms.layers.value = layers;
   return layers;

@@ -2,6 +2,10 @@
 :root{--paper:#a9b8f2;--ink:#262d5c;--on:var(--ink);--lip:color-mix(in oklab,var(--ink) 22%,#fff);--line:color-mix(in oklab,var(--ink) 16%,#fff);--tint:color-mix(in oklab,var(--ink) 7%,#fff);--soft:color-mix(in oklab,var(--ink) 78%,#fff)}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
+/* Both take up the room of the taller one, so that the shelf stays where it is when one makes way for the other. */
+#docks{display:grid;justify-items:center;max-width:100%;pointer-events:none}
+#docks .dock{grid-area:1/1;pointer-events:auto}
+.dock[hidden]{display:flex!important;visibility:hidden}
 html,body{margin:0;height:100%;overflow:hidden}
 body{font:400 16px/1.55 Anuphan,sans-serif;color:var(--ink);background:var(--paper)}
 #app{position:relative;height:100dvh}
@@ -9,15 +13,18 @@ body{font:400 16px/1.55 Anuphan,sans-serif;color:var(--ink);background:var(--pap
 #view:active{cursor:grabbing}
 #view:focus-visible{outline:4px solid var(--on);outline-offset:-4px}
 
-#title{position:absolute;top:20px;left:36px;color:var(--on);pointer-events:none}
-h1{font:700 48px/1.12 Kodchasan,sans-serif;margin:0 0 10px}
+#title,#shelfHead{position:absolute;top:20px;left:36px;color:var(--on);pointer-events:none}
+h1,h2{font:700 48px/1.12 Kodchasan,sans-serif;margin:0 0 10px}
 h1 span{display:block}
-#title p{margin:0;max-width:34ch;overflow-wrap:anywhere}
+#title p,#shelfHead p{margin:0;max-width:34ch;overflow-wrap:anywhere}
+#shelfHead{z-index:1;transition:color .6s}
+#hours{position:absolute;z-index:1;top:24px;right:24px;background:#fff;box-shadow:0 4px 0 var(--lip)}
+#shelfHead span{display:block}
 
 /* Controls are little acrylic slabs: a face with a visible thickness below it. */
-#foot{position:absolute;left:0;right:0;bottom:max(24px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:14px;padding:0 16px;pointer-events:none}
-#foot>*{pointer-events:auto}
-#dock{display:flex;align-items:center;gap:20px;padding:12px;background:#fff;border-radius:22px;box-shadow:0 6px 0 var(--lip)}
+#foot,.foot{position:absolute;left:0;right:0;bottom:max(24px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:14px;padding:0 16px;pointer-events:none}
+#foot>*,.foot>*{pointer-events:auto}
+#dock,.dock{display:flex;align-items:center;gap:20px;padding:12px;background:#fff;border-radius:22px;box-shadow:0 6px 0 var(--lip)}
 fieldset{border:0;margin:0;padding:0;min-width:0}
 input[type=file],.pick input,.dots input,.shapes input,.sr{position:absolute;opacity:0;width:1px;height:1px;overflow:hidden}
 .slab,.slab span{font:600 16px/1.4 Kodchasan,sans-serif;white-space:nowrap}
@@ -28,6 +35,30 @@ button{font:500 15px/1.4 Anuphan,sans-serif;color:inherit;background:none;border
 .main,.main:hover{background:var(--ink);color:#fff;box-shadow:0 4px 0 color-mix(in oklab,var(--ink) 60%,#000)}
 .slab[aria-expanded=true]{background:var(--line);transform:translateY(4px);box-shadow:0 0 0 var(--lip)}
 button:disabled{opacity:.45;cursor:not-allowed}
+
+/* The shelf: a page of its own over the same canvas. */
+.on-shelf>:not(#view,#shelf,#foot,.dropveil),.on-shelf>#foot{display:none!important}
+.on-shelf>#view{display:block!important}   /* also when the cut sheet was open */
+.dock{gap:14px!important}
+.ico{display:none}
+#openShelf{position:absolute;top:24px;right:24px;background:#fff}
+#openShelf:hover{background:var(--tint)}
+.tuning #openShelf{display:none}
+#shelfTally{margin-left:8px;padding:1px 8px;border-radius:99px;background:var(--ink);color:#fff;font-size:14px}
+#shelfTitle{outline:0;line-height:1.5;margin:-4px 0 2px}
+#spots{position:absolute;inset:0;overflow:hidden;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#spots:active{cursor:grabbing}
+#spots button{position:absolute;left:0;top:0;border-radius:18px;cursor:grab;touch-action:none}
+.holding :is(#spots,#spots button){cursor:grabbing}
+/* No frame around a piece, unless someone finds their way with the keyboard. */
+#spots button{outline:0}
+.keys #spots button:focus{outline:3px solid var(--ink);outline-offset:2px}
+#picked p{margin:0 8px 0 10px;display:flex;flex-direction:column;line-height:1.35;min-width:0;max-width:240px}
+#picked b{font-family:Kodchasan,sans-serif;font-weight:600}
+#pickedName{font-size:14px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pickedName:empty{display:none}
+.toast button{margin-left:8px;padding:2px 10px;border-radius:9px;background:#fff;color:var(--ink);font-weight:600}
+.toast.bad{background:#a3001f}
 
 /* data-for lists the kinds a control belongs to. */
 [data-kind=standy] [data-for]:not([data-for~=standy]),[data-kind=charm] [data-for]:not([data-for~=charm]),[data-kind=cd] [data-for]:not([data-for~=cd]),[data-kind=plush] [data-for]:not([data-for~=plush]){display:none!important}
@@ -89,17 +120,34 @@ summary{cursor:pointer;margin:0}
 
 @media(max-width:860px){
   #title{top:max(18px,env(safe-area-inset-top));left:20px}
-  h1{font-size:30px;margin-bottom:4px}
+  h1,h2{font-size:30px;margin-bottom:4px}
   h1 span{display:inline-block}
   #foot{bottom:max(18px,env(safe-area-inset-bottom));padding:0 12px}
   #title .kind{margin:2px 0 6px}
   .pick.kind span{padding:6px clamp(6px,2.3vw,14px)}
   #dock,#hangers{width:100%;max-width:460px;gap:10px}
-  #dock{display:grid;grid-template-columns:repeat(3,1fr)}
+  #dock{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 8px}
   #papers{grid-column:1/-1;grid-row:1;justify-content:space-between;padding:4px 10px}
   .finish{grid-row:2;grid-column:1/-1}
   .slab{text-align:center;padding-inline:4px}
   .slab,.slab span{font-size:15px}
+  /* Four buttons in a row: a picture with a small name under it. */
+  :is(#dock,#shelfDock) .slab{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 2px 7px}
+  :is(#dock,#shelfDock) .slab span{font-size:12.5px;line-height:1.3}
+  .ico{display:block}
+  .roomy{display:none}
+  #docks{width:100%}
+  .dock,.dock[hidden]{width:100%;max-width:460px;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px!important}
+  #picked{grid-template-columns:1.3fr 1.2fr 1fr .7fr}
+  #picked p{margin:0 0 0 6px;align-self:center}
+  #shelfHead{top:max(18px,env(safe-area-inset-top));left:20px;right:20px}
+  #shelfHead span{display:inline}
+  #hours{top:max(16px,env(safe-area-inset-top));right:16px}
+  #hours span{padding:5px 10px;font-size:14px}
+  #shelfHead p{max-width:none;font-size:14px;margin-bottom:2px}
+  .foot{bottom:max(18px,env(safe-area-inset-bottom));padding:0 12px}
+  #openShelf{top:max(16px,env(safe-area-inset-top));right:16px;display:flex;align-items:center;padding:7px 12px}
+  #openShelf .ico{display:none}
   #hangers{flex-direction:column;padding:8px}
   #hangers .shapes{width:100%;display:grid;grid-template-columns:repeat(6,1fr);gap:0}
   .shapes span{width:auto;font-size:12.5px;padding:6px 0 5px}
@@ -107,9 +155,22 @@ summary{cursor:pointer;margin:0}
   #hangers .dots span{width:28px;height:28px}
   /* While tuning, give the room to the piece. */
   .tuning :is(#papers,.finish,.upload,#hangers,#title p){display:none!important}
-  .tuning #dock{grid-template-columns:1fr 1fr}
+  .tuning #dock{grid-template-columns:repeat(3,1fr)}
   #panel{top:auto;left:12px;right:12px;margin:auto;width:auto;max-width:460px;bottom:var(--dock,280px);max-height:38dvh}
   #sheet,#app.tuning #sheet{padding:130px 24px 290px}
 }
+@media(max-width:860px) and (orientation:landscape){
+  #shelfHead p{max-width:24ch}
+  #shelfDock .ico{display:none}
+}
+@media(max-width:360px){
+  h1{font-size:22px;line-height:1.5}
+  #openShelf{padding:6px 9px;right:12px}
+  #openShelf span{font-size:13px}
+  #shelfTally{margin-left:5px;padding:0 6px;font-size:12px}
+  :is(#dock,.dock){padding:10px}
+  :is(#dock,#shelfDock) .slab span{font-size:11.5px}
+  #dock,.dock{gap:10px 6px!important}
+}
 @media(max-height:480px){#title p{display:none}h1{font-size:24px}}
-@media(prefers-reduced-motion:reduce){.slab{transition:none}}
+@media(prefers-reduced-motion:reduce){.slab,#shelfHead{transition:none}}

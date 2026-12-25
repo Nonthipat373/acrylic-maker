@@ -1,4 +1,4 @@
-// Drives the built site in real Chrome. SHOTS=dir keeps screenshots, KIND=charm|cd|plush runs only the keychain, the CD case or the doll,
+// Drives the built site in real Chrome. SHOTS=dir keeps screenshots, KIND=charm|cd|plush|shelf runs only the keychain, the CD case, the doll or the shelf,
 // AI=auto|wasm|phone|damaged|missing runs only the automatic cut-out: on the GPU if there is one, on the CPU,
 // the way a phone does it, with a damaged GPU model that must fall back to the CPU, or with no model at all.
 import { spawn } from 'node:child_process';
@@ -331,6 +331,428 @@ try {
     assert.deepEqual([...outside], [], 'everything comes from this site');
     assert.deepEqual(problems, []);
     console.log('cd ok');
+  } else if (process.env.KIND === 'shelf') {
+    const shown = v => page.waitForFunction(v => !document.querySelector('#shelf').hidden === v && document.querySelector('#busy').hidden, { timeout: 15_000 }, v);
+    const names = () => page.$$eval('#spots button', l => l.map(b => b.getAttribute('aria-label')).sort());
+    const spots = () => page.$$eval('#spots button', l => l.map(b => { const r = b.getBoundingClientRect(); return { name: b.getAttribute('aria-label'), left: r.left, top: r.top, right: r.right, bottom: r.bottom }; }));
+    const spot = async name => (await spots()).find(s => s.name === name);
+    const tap = name => page.evaluate(name => [...document.querySelectorAll('#spots button')].find(b => b.getAttribute('aria-label') === name).click(), name);
+    const note = () => page.$eval('#shelfNote', e => e.hidden ? '' : e.querySelector('span').textContent);
+    const noted = re => page.waitForFunction(s => new RegExp(s).test(document.querySelector('#shelfNote').hidden ? '' : document.querySelector('#shelfNoteText').textContent), { timeout: 15_000 }, re.source).catch(async () => { throw new Error(`no ${re}, but: ${await note()}`); });
+    const editor = async () => look((await rect('#hangers')).width ? '#hangers' : '#dock');
+    await sleep(2500);                     // the first standy drops in and settles
+    await calm('reduce');
+
+    // Nothing there yet.
+    await page.click('#openShelf'); await shown(true);
+    assert.deepEqual(await names(), []);
+    assert.equal(await page.$eval('#shelfCount', e => e.textContent), 'ชั้นยังว่างอยู่');
+    assert.ok(await page.$eval('#backup', e => e.disabled), 'nothing to back up');
+    await sleep(300);
+    const bare = await page.screenshot({ encoding: 'base64' });
+    await shot('19-shelf-empty');
+    await page.click('#leaveShelf'); await shown(false);
+
+    // One of each kind, set up in a way that is not the usual one. Each goes on the shelf as it is.
+    const setups = {
+      'สแตนดี้': ['standy', { height: 90, margin: 5, baseSize: 90 }, { base: 'rounded', finish: 'holo', thickness: '5' }],
+      'พวงกุญแจ': ['charm', { height: 45, holeShift: 20 }, { hanger: 'star', metal: 'gold', finish: 'clear' }],
+      'กล่องซีดี': ['cd', { height: 65, coverZoom: 150, coverX: 30 }, { hanger: 'strap', metal: 'art' }],
+      'ตุ๊กตา': ['plush', { border: 9, puff: 90 }, { fabric: 'long' }],
+    };
+    const was = {};
+    for (const [name, [kind, sliders, choices]] of Object.entries(setups)) {
+      await pick('kind', kind);
+      for (const [k, v] of Object.entries(sliders)) await slide(k, v);
+      for (const [k, v] of Object.entries(choices)) await pick(k, v);
+      if (kind === 'standy') await page.evaluate(() => document.querySelectorAll('input[name=paper]')[1].click());
+      await sleep(700);
+      was[name] = await editor();
+      await page.click('#keep'); await shown(true);
+      assert.ok((await names()).includes(`${name} รูปตัวอย่าง`), `${name} is on the shelf`);
+      await page.click('#leaveShelf'); await shown(false);
+      assert.ok(await editor() === was[name], `${name} is still in the editor`);
+      assert.equal(await page.$eval('#keepText', e => e.textContent), 'เก็บเข้าชั้น');
+    }
+    assert.equal(await page.$eval('#shelfTally', e => e.textContent), '4');
+
+    // It is all there after closing the page, also by its own address.
+    await page.goto('about:blank'); await page.goto(`http://localhost:${PORT}/#my-shelf`); await shown(true); await sleep(400);
+    const four = await names();
+    assert.equal(four.length, 4);
+    assert.ok(await page.screenshot({ encoding: 'base64' }) !== bare, 'they can be seen');
+    await shot('20-shelf');
+    const places = await spots();
+    for (const a of places) {
+      assert.ok(a.left >= 0 && a.right <= 1360 && a.top >= 0 && a.bottom <= (await rect('#shelfDock')).top, `${a.name} is in view`);
+      for (const b of places) assert.ok(a === b || a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, `${a.name} overlaps ${b.name}`);
+    }
+
+    // Taken back to work on, a piece looks the way it did. Kept again it returns to its place, and its picture is not packed anew.
+    const stored = () => page.evaluate(() => new Promise(ok => {
+      indexedDB.open('acrylic-maker').onsuccess = e => { const db = e.target.result, q = db.transaction('art').objectStore('art').getAll(); q.onsuccess = () => { db.close(); ok(q.result.map(a => `${a.type} ${a.data.byteLength}`).sort()); }; };
+    }));
+    const art = await stored();
+    for (const [name, [kind]] of Object.entries(setups)) {
+      const full = `${name} รูปตัวอย่าง`, place = await spot(full);
+      await tap(full);
+      assert.equal(await page.$eval('#pickedKind', e => e.textContent), name);
+      await page.click('#edit'); await shown(false); await ready(); await sleep(700);
+      assert.equal(await page.$eval('#app', e => e.dataset.kind), kind);
+      if (shots) for (const [n, p] of [['before', was[name]], ['again', await editor()]]) writeFileSync(join(shots, `21-${kind}-${n}.png`), Buffer.from(p, 'base64'));
+      assert.ok(await editor() === was[name], `${name} comes back the way it was`);
+      assert.equal(await page.$eval('#keepText', e => e.textContent), 'เก็บที่เดิม');
+      await page.click('#keep'); await shown(true); await sleep(200);
+      assert.deepEqual(await names(), four);
+      const now = await spot(full);
+      assert.ok(Math.abs(now.left - place.left) < 1.5 && Math.abs(now.bottom - place.bottom) < 1.5, `${name} is back in its place`);
+    }
+    assert.deepEqual(await stored(), art);
+
+    // Other places: by dragging to an empty one or onto another piece, and with the arrow keys. It is kept each time.
+    const slots = () => page.evaluate(() => new Promise(ok => {
+      indexedDB.open('acrylic-maker').onsuccess = e => { const db = e.target.result, q = db.transaction('pieces').objectStore('pieces').getAll(); q.onsuccess = () => { db.close(); ok(Object.fromEntries(q.result.map(k => [k.build.kind + (k.id.length < 5 ? k.id : ''), k.slot]))); }; };
+    }));
+    const stand = async (what, want) => { for (let i = 0; i < 20; i++, await sleep(50)) if (JSON.stringify(await slots()) === JSON.stringify(want)) return; assert.deepEqual(await slots(), want, what); };
+    const drag = async (a, x, y) => { await page.mouse.move((a.left + a.right) / 2, (a.top + a.bottom) / 2); await page.mouse.down(); await page.mouse.move(700, 250, { steps: 3 }); await page.mouse.move(x, y, { steps: 3 }); };
+    // Where the boards are on this screen, lowest step first. Close is good enough: a piece goes to the nearest place.
+    const FLOOR = [[[455, 650], [607, 652], [762, 655], [925, 660]], [[473, 490], [622, 490], [770, 495], [923, 497]], [[490, 332], [633, 335], [775, 338], [925, 340]], [[505, 187], [644, 189], [785, 191], [927, 193]]];
+    const carry = async (name, step, place) => { const a = await spot(name), [x, y] = FLOOR[step - 1][place - 1]; await drag(a, x, y - (a.bottom - a.top) / 2); await page.mouse.up(); };
+    const first = await slots(), cat = 'สแตนดี้ รูปตัวอย่าง', pet = 'ตุ๊กตา รูปตัวอย่าง', inPlace = await spots();
+    assert.deepEqual(first, { ...first, standy: 0, charm: 1, cd: 2, plush: 3 });
+    // A click only picks, however often, and also when the hand slips a little.
+    for (const slip of [0, 0, 12]) {
+      if (slip) await page.click('#unpick');
+      const a = await spot(cat), x = (a.left + a.right) / 2, y = (a.top + a.bottom) / 2;
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + slip, y, { steps: 3 });
+      assert.deepEqual([await page.$eval('#shelf', e => e.classList.contains('holding')), await spots()], [false, inPlace], 'a click lifts nothing');
+      await page.mouse.up(); await sleep(150);
+      assert.equal(await page.$eval('#picked', e => e.hidden ? '' : e.querySelector('b').textContent), 'สแตนดี้');
+      assert.deepEqual([await slots(), (await page.$$('#shelf button[aria-pressed=true]')).length], [first, 1]);
+      if (slip) await page.click('#unpick');
+    }
+    assert.deepEqual(await spots(), inPlace, 'nothing has moved');
+    // No frame around the piece, whichever way it was picked. Only the keyboard shows where it is.
+    const frame = () => page.evaluate(n => { const c = getComputedStyle([...document.querySelectorAll('#spots button')].find(b => b.getAttribute('aria-label') === n)); return c.boxShadow + ' ' + c.outlineStyle + ' ' + c.borderStyle; }, cat);
+    const mid = await spot(cat);
+    await page.mouse.click((mid.left + mid.right) / 2, (mid.top + mid.bottom) / 2);
+    assert.equal(await frame(), 'none none none');
+    await page.click('#unpick'); assert.equal(await frame(), 'none none none', 'nor after closing the card');
+    await tap(cat); await shot('20-shelf-picked'); await page.click('#unpick');
+    await carry(cat, 4, 1);
+    await stand('an empty place', { ...first, standy: 14 });
+    assert.ok((await spot(cat)).bottom < inPlace.find(s => s.name === cat).top, 'and there it stands');
+    await page.evaluate(n => [...document.querySelectorAll('#spots button')].find(b => b.getAttribute('aria-label') === n).focus(), cat);
+    await page.keyboard.press('ArrowRight'); await stand('arrow', { ...first, standy: 12 });
+    assert.equal(await frame(), 'none solid none');
+    await page.keyboard.press('ArrowUp'); await sleep(100); await stand('there is nothing above the top step', { ...first, standy: 12 });
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), cat, 'the keyboard stays with it');
+
+    // Held by its head and put where the pointer is on the board; and pulled less than half way to the next place.
+    const hold = async (name, x, y, high = .12) => { const a = await spot(name); await page.mouse.move((a.left + a.right) / 2, a.top + (a.bottom - a.top) * high); await page.mouse.down(); await page.mouse.move(700, 300, { steps: 3 }); await page.mouse.move(x, y, { steps: 3 }); await page.mouse.up(); };
+    await hold(cat, ...FLOOR[2][0]); await stand('pointed at the board', { ...first, standy: 6 });
+    await hold(cat, ...FLOOR[3][2]); await stand('pointed at the board again', { ...first, standy: 13 });
+    const at = await spot(cat); await hold(cat, (at.left + at.right) / 2 - 65, (at.top + at.bottom) / 2, .5); await stand('not quite there, but meant', { ...first, standy: 12 });
+
+    let from = await spot(cat), to = await spot(pet);
+    await drag(from, (to.left + to.right) / 2, (to.top + to.bottom) / 2);
+    await shot('20-shelf-held');
+    await page.mouse.up();
+    await stand('swapped', { ...first, standy: 3, plush: 12 });
+    assert.ok(await page.$eval('#picked', e => e.hidden), 'a drag picks nothing');
+    await page.reload(); await shown(true); await sleep(200);
+    assert.deepEqual(await slots(), { ...first, standy: 3, plush: 12 });
+    const settled = await spots();
+    for (const [what, letGo] of [['dropped beside the shelf', () => {}], ['escape', () => page.keyboard.press('Escape')]]) {
+      await drag(await spot(cat), 1300, 60); await letGo(); await page.mouse.up(); await sleep(150);
+      assert.deepEqual([await spots(), await page.evaluate(() => location.hash)], [settled, '#my-shelf'], what);
+    }
+    // A move that cannot be stored is taken back, and it says so.
+    await page.evaluate(() => { window.put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+    from = await spot(cat); to = await spot(pet);
+    await drag(from, (to.left + to.right) / 2, (to.top + to.bottom) / 2); await page.mouse.up(); await noted(/ไม่ให้เก็บ/); await sleep(150);
+    assert.deepEqual(await spots(), settled, 'not shown where it is not kept');
+    assert.ok(problems.splice(0).length >= 1, 'the reason is in the console');
+    await page.evaluate(() => { IDBObjectStore.prototype.put = window.put; });
+    // Moved while it is being worked on, it is kept where it stands now.
+    await tap(cat); await page.click('#edit'); await shown(false); await ready();
+    await page.click('#openShelf'); await shown(true);
+    await carry(cat, 1, 4); await stand('moved', { ...first, standy: 11, plush: 12 });
+    await carry(pet, 2, 4); await stand('another one in its old place', { ...first, standy: 11, plush: 3 });
+    await page.click('#leaveShelf'); await shown(false);
+    await page.click('#keep'); await shown(true);
+    await stand('kept where it stands', { ...first, standy: 11, plush: 3 });
+    await carry(cat, 2, 2); await stand('all as before', first);
+    // A button let go outside the page is not a drag.
+    from = await spot(cat);
+    await page.evaluate((x, y) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: x, clientY: y })), (from.left + from.right) / 2, (from.top + from.bottom) / 2);
+    await page.mouse.move(700, 250, { steps: 4 }); await sleep(100);
+    assert.deepEqual([await page.$eval('#shelf', e => e.classList.contains('holding')), await spots()], [false, inPlace], 'nothing sticks to the pointer');
+
+    // Another tab at work on the same shelf, played by changing the store behind this page's back.
+    const elsewhere = (kind, change) => page.evaluate((kind, change) => new Promise(ok => {
+      indexedDB.open('acrylic-maker').onsuccess = e => {
+        const db = e.target.result, t = db.transaction('pieces', 'readwrite'), s = t.objectStore('pieces');
+        s.getAll().onsuccess = e => { const p = e.target.result.find(p => p.build.kind === kind); s.put({ ...p, at: p.at + 1, ...change }); };
+        t.oncomplete = () => { db.close(); ok(); };
+      };
+    }), kind, change);
+    const calls = () => page.evaluate(() => new Promise(ok => { indexedDB.open('acrylic-maker').onsuccess = e => { const db = e.target.result, q = db.transaction('pieces').objectStore('pieces').getAll(); q.onsuccess = () => { db.close(); ok(q.result.map(p => p.name).sort()); }; }; }));
+    const plain = Array(4).fill('รูปตัวอย่าง'), newer = [...plain.slice(1), 'อีกแท็บ'].sort();
+    await elsewhere('plush', { name: 'อีกแท็บ' });
+    await tap(pet);
+    // The second tap comes at the worst moment: the piece is being deleted, but still to be seen.
+    await page.evaluate(() => { const b = document.querySelector('#takeOut'), real = IDBObjectStore.prototype.delete; IDBObjectStore.prototype.delete = function (id) { IDBObjectStore.prototype.delete = real; b.click(); return real.call(this, id); }; b.click(); });
+    await noted(/^เอา\S+ออกแล้ว$/); await sleep(200);
+    assert.ok(!await page.$eval('#undo', e => e.hidden), 'a double tap leaves the way back open');
+    await page.click('#undo'); await page.waitForFunction(() => document.querySelectorAll('#spots button').length === 4);
+    assert.deepEqual(await calls(), newer, 'back comes what the other tab made of it');
+    await elsewhere('standy', { name: 'อีกแท็บ', slot: 3 }); await elsewhere('plush', { name: 'รูปตัวอย่าง' });
+    await tap(cat); await page.click('#edit'); await shown(false); await ready(); await page.click('#keep'); await shown(true); await sleep(200);
+    assert.deepEqual(await calls(), newer, 'and that is what is worked on');
+    await elsewhere('standy', { name: 'อีกแท็บ', slot: 3 }); await page.reload(); await shown(true); await sleep(200);
+    assert.deepEqual(Object.values(await slots()).sort(), [0, 1, 2, 3], 'two in one place are told apart, in the store too');
+    await elsewhere('standy', { name: 'รูปตัวอย่าง', slot: 0 }); await elsewhere('plush', { slot: 3 }); await page.reload(); await shown(true); await sleep(200);
+    assert.deepEqual([await slots(), await calls(), await names()], [first, plain, four]);
+
+    // Off the shelf, back again, and off for good.
+    const doll = 'ตุ๊กตา รูปตัวอย่าง', place = await spot(doll);
+    await tap(doll); await page.click('#takeOut'); await noted(/^เอา\S+ออกแล้ว$/);
+    assert.equal((await names()).length, 3);
+    await shot('22-shelf-undo');
+    await page.click('#undo'); await page.waitForFunction(() => document.querySelectorAll('#spots button').length === 4);
+    assert.deepEqual(await spot(doll), place, 'undo puts it where it was');
+    await tap(doll); await page.click('#takeOut'); await noted(/^เอา\S+ออกแล้ว$/);
+    await page.evaluate(() => { window.put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+    await page.click('#undo'); await noted(/เต็ม/);
+    assert.deepEqual(problems.splice(0).length, 1, 'the reason is in the console');
+    assert.equal((await names()).length, 3);
+    await page.evaluate(() => { IDBObjectStore.prototype.put = window.put; });
+    await page.click('#undo'); await page.waitForFunction(() => document.querySelectorAll('#spots button').length === 4);
+    assert.deepEqual(await stored(), art, 'a piece that could not be put back is not lost');
+    await page.click('#backup');
+    const backup = await file('my-shelf.json');
+    await tap(doll); await page.click('#takeOut'); await noted(/^เอา\S+ออกแล้ว$/);
+    await page.reload(); await shown(true); await sleep(200);
+    assert.equal((await names()).length, 3, 'gone after a reload too');
+
+    // The backup brings it back, and only what is missing.
+    const restore = async (name, text) => { writeFileSync(join(dir, name), text); await (await page.$('#restore')).uploadFile(join(dir, name)); };
+    for (const said of [/^กู้คืนแล้ว 1 ชิ้น อีก 3 ชิ้นมีบนชั้นอยู่แล้ว$/, /^4 ชิ้นมีบนชั้นอยู่แล้ว$/]) {
+      await restore('back.json', backup); await noted(said); await sleep(200);
+      assert.deepEqual(await names(), four, 'nothing twice');
+      assert.deepEqual(await stored(), art, 'with the whole picture');
+    }
+    await tap(doll); await page.click('#takeOut'); await noted(/^เอา\S+ออกแล้ว$/);
+    await page.evaluate(p => new Promise(ok => {
+      const bytes = q => ({ type: q.type, data: Uint8Array.from(atob(q.data), c => c.charCodeAt(0)).buffer }), { art, ...kept } = p;
+      indexedDB.open('acrylic-maker').onsuccess = e => { const db = e.target.result, t = db.transaction(['pieces', 'art'], 'readwrite'); t.objectStore('pieces').put({ ...kept, small: bytes(p.small), at: 9, name: 'อีกแท็บ' }); t.objectStore('art').put(bytes(art), p.id); t.oncomplete = () => { db.close(); ok(); }; };
+    }), JSON.parse(backup).pieces.find(p => p.build.kind === 'plush'));
+    await restore('back.json', backup); await noted(/^4 ชิ้นมีบนชั้นอยู่แล้ว$/);
+    assert.deepEqual(await calls(), newer, 'a backup never replaces newer work from another tab');
+    await elsewhere('plush', { name: 'รูปตัวอย่าง' }); await page.reload(); await shown(true); await sleep(200);
+    assert.deepEqual([await names(), await stored()], [four, art]);
+    // One piece with a picture that cannot be opened does not spoil the others, and is not passed over in silence.
+    const written = l => `{"app":"acrylic-maker","v":1,"pieces":[\n${l.map(p => JSON.stringify(p)).join(',\n')}\n]}`, kept = JSON.parse(backup).pieces;
+    await tap(doll); await page.click('#takeOut'); await noted(/^เอา\S+ออกแล้ว$/);
+    await restore('bad.json', written([{ ...kept[0], id: 'bad', small: { ...kept[0].small, data: 'AAAA' } }, ...kept])); await noted(/^กู้คืนแล้ว 1 ชิ้น อีก 3 ชิ้นมีบนชั้นอยู่แล้ว อีก 1 ชิ้นเปิดไม่ได้เพราะข้อมูลเสีย$/);
+    assert.deepEqual(await names(), four);
+
+    // What was damaged in the browser itself is missing from the backup, which has to say so. A good backup mends it.
+    const spoil = (store, id, change) => page.evaluate((store, id, change) => new Promise(ok => {
+      indexedDB.open('acrylic-maker').onsuccess = e => {
+        const db = e.target.result, t = db.transaction(store, 'readwrite'), s = t.objectStore(store);
+        if (change) s.get(id).onsuccess = e => s.put({ ...e.target.result, at: 1, small: { type: 'image/png', data: new ArrayBuffer(9) } }); else s.delete(id);
+        t.oncomplete = () => { db.close(); ok(); };
+      };
+    }), store, id, change);
+    const idOf = kind => kept.find(p => p.build.kind === kind).id;
+    await spoil('art', idOf('plush')); await spoil('pieces', idOf('cd'), true);
+    await page.reload(); await shown(true); await noted(/^1 ชิ้นเปิดไม่ได้/);
+    assert.equal((await names()).length, 3);
+    // Its place is free for others, for good.
+    await carry(cat, 2, 1); await sleep(300);
+    const there = await spot(cat);
+    await page.reload(); await shown(true); await noted(/^1 ชิ้นเปิดไม่ได้/); await sleep(200);
+    assert.deepEqual(await spot(cat), there);
+    await carry(cat, 2, 2); await sleep(300);
+    rmSync(join(dir, 'my-shelf.json'));
+    await page.click('#backup'); await noted(/^สำรองได้ 2 ชิ้น อีก 2 ชิ้นไม่ได้อยู่ในไฟล์/);
+    assert.equal(JSON.parse(await file('my-shelf.json')).pieces.length, 2);
+    await tap(doll); await page.click('#edit'); await noted(/รูปเต็มของชิ้นนี้หายไปแล้ว/);
+    await page.click('#takeOut'); await noted(/^เอา\S+ออกแล้ว$/);
+    await restore('back.json', backup); await noted(/กู้คืนแล้ว 2 ชิ้น/); await sleep(200);
+    assert.deepEqual([await names(), await stored()], [four, art]);
+    assert.ok(problems.length && problems.splice(0).every(p => p.startsWith(idOf('cd'))), 'nothing but the damaged piece is complained about');
+
+    // Impatient fingers: the shelf opens once and everything stays in its place.
+    const settledAt = await spots();
+    await page.reload(); await shown(true); await page.click('#leaveShelf'); await shown(false);
+    await page.evaluate(async () => { const b = document.querySelector('#openShelf'); b.click(); await new Promise(r => setTimeout(r, 20)); b.click(); b.click(); });
+    await shown(true); await sleep(500);
+    assert.deepEqual(await spots(), settledAt);
+    await page.evaluate(() => { const b = document.querySelector('#leaveShelf'); b.click(); b.click(); });
+    await shown(false); await sleep(300);
+    assert.equal(page.url(), `http://localhost:${PORT}/`, 'still on this site');
+    await page.click('#openShelf'); await shown(true);
+
+    await restore('no.json', '{"some":"file"}'); await noted(/ไม่ใช่ไฟล์สำรอง/);
+    assert.equal((await names()).length, 4);
+
+    // Night: everything is darker but the title, it is remembered, and the editor keeps its own colours.
+    const bright = () => page.screenshot({ encoding: 'base64', clip: { x: 0, y: 0, width: 1360, height: 600 } }).then(png => page.evaluate(async png => { const i = new Image(); i.src = 'data:image/png;base64,' + png; await i.decode(); const c = new OffscreenCanvas(40, 25), x = c.getContext('2d'); x.drawImage(i, 0, 0, 40, 25); const d = x.getImageData(0, 0, 40, 25).data; let n = 0; for (let k = 0; k < d.length; k += 4) n += d[k] + d[k + 1] + d[k + 2]; return n / 3000; }, png));
+    const title = () => page.$eval('#shelfTitle', e => getComputedStyle(e).color), hour = () => page.$eval('input[name=hours]:checked', e => e.value);
+    const morning = await bright(), ink = await title();
+    await page.click('#hours label:nth-of-type(2)'); await sleep(300);
+    const night = await bright();
+    assert.ok(night < morning * .7, `night is dark: ${night.toFixed(0)} after ${morning.toFixed(0)}`);
+    assert.equal(await title(), 'rgb(255, 255, 255)');
+    await shot('22-shelf-night');
+    await page.reload(); await shown(true); await sleep(300);
+    assert.equal(await hour(), 'night'); assert.ok(Math.abs(await bright() - night) < 3, 'still night');
+    await page.click('#leaveShelf'); await shown(false);
+    assert.notEqual(await page.$eval('#title', e => getComputedStyle(e).color), 'rgb(255, 255, 255)');
+    await page.click('#openShelf'); await shown(true); await page.click('#hours label:nth-of-type(1)'); await sleep(300);
+    assert.deepEqual([await hour(), await title()], ['day', ink]); assert.ok(Math.abs(await bright() - morning) < 3, 'and morning again');
+
+    // A picture of the shelf, also while the cut sheet is open in the editor.
+    await page.click('#leaveShelf'); await shown(false); await ready();
+    await page.click('#tune'); await page.$eval('#make', e => { e.open = true; }); await pick('view', 'sheet'); await page.click('#tune');
+    await page.click('#openShelf'); await shown(true); await sleep(400);
+    assert.equal((await rect('#view')).width, 1360, 'the shelf shows although the sheet was open');
+    const before = await page.screenshot({ encoding: 'base64' });
+    await page.click('#saveShelf');
+    const picture = await file('my-shelf.png');
+    assert.ok(picture.readUInt32BE(16) >= 1300 && picture.readUInt32BE(20) >= 1000, 'a picture worth keeping');
+    if (shots) writeFileSync(join(shots, 'saved-shelf.png'), picture);
+    await page.mouse.move(5, 400); await page.$eval('#shelfTitle', e => e.focus()); await sleep(300);
+    assert.ok(await page.screenshot({ encoding: 'base64' }) === before, 'and the view is as it was');
+    await page.click('#leaveShelf'); await shown(false);
+    await pick('view', '3d');
+
+    // Keyboard: along the pieces, in, and out again.
+    await page.click('#openShelf'); await shown(true);
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.parentElement.id), 'spots');
+    await page.keyboard.press('Enter');
+    assert.ok(!await page.$eval('#picked', e => e.hidden));
+    await page.keyboard.press('Escape');
+    assert.ok(await page.$eval('#picked', e => e.hidden));
+    await page.keyboard.press('Escape'); await shown(false);
+    assert.equal(await page.evaluate(() => location.hash), '');
+
+    // Moving things: with animation on, a piece falls into place and everything comes to rest.
+    await calm('no-preference');
+    await page.click('#openShelf'); await shown(true);
+    await tap(doll); await page.click('#unpick');
+    const still = async () => { for (let i = 0, last; i < 60; i++, await sleep(250)) { const now = await page.screenshot({ encoding: 'base64' }); if (now === last) return now; last = now; } throw new Error('never comes to rest'); };
+    const rest = await still();
+    await page.mouse.move(900, 300); await page.mouse.down(); await page.mouse.move(700, 300, { steps: 4 }); await page.mouse.up();
+    assert.ok(await still() !== rest, 'dragging turns the view');
+    assert.ok(await page.$eval('#picked', e => e.hidden), 'a drag picks nothing');
+    for (const what of ['a click sets it moving', 'and so does the next one']) {
+      const a = await spot(doll);
+      await page.mouse.click((a.left + a.right) / 2, (a.top + a.bottom) / 2);
+      assert.ok(await page.screenshot({ encoding: 'base64' }) !== await still(), what);
+      assert.ok(!await page.$eval('#picked', e => e.hidden));
+    }
+    await page.click('#unpick');
+    await calm('reduce');
+
+    // A photo of someone's own: kept under its own name, whole, and small. Another picture in the editor is another piece.
+    await page.click('#leaveShelf'); await shown(false);
+    await pick('kind', 'cd');
+    await upload('my.photo.v2.jpg', 1000, 1400, `const g=x.createLinearGradient(0,0,1000,1400);g.addColorStop(0,'#f80');g.addColorStop(1,'#08f');x.fillStyle=g;x.fillRect(0,0,1000,1400)`, 'image/jpeg');
+    const cover = await editor();
+    await page.click('#keep'); await shown(true);
+    const photo = 'กล่องซีดี my.photo.v2';
+    assert.deepEqual((await names()).filter(n => n.includes('photo')), [photo]);
+    assert.equal((await stored()).filter(a => a.startsWith('image/jpeg')).length, 1, 'a photo is stored as a photo');
+    await tap(photo); await page.click('#edit'); await shown(false); await ready(); await sleep(500);
+    if (shots) for (const [n, p] of [['before', cover], ['again', await editor()]]) writeFileSync(join(shots, `21-photo-${n}.png`), Buffer.from(p, 'base64'));
+    assert.equal(await page.$eval('#keepText', e => e.textContent), 'เก็บที่เดิม');
+    await page.click('#keep'); await shown(true);
+    assert.deepEqual((await names()).filter(n => n.includes('photo')), [photo], 'the name stays whole');
+    await page.click('#leaveShelf'); await shown(false);
+    await pick('kind', 'charm');
+    assert.ok(await page.$eval('#keep', e => e.disabled) && !await page.$eval('#busy', e => e.hidden), 'nothing can be kept while its picture is still being cut');
+    await pick('cut', 'none'); await ready(); await sleep(300);
+    assert.ok(!await page.$eval('#keep', e => e.disabled));
+    assert.equal(await page.$eval('#keepText', e => e.textContent), 'เก็บเข้าชั้น', 'as something else it is a new piece');
+    await pick('kind', 'cd');
+    await page.click('#openShelf'); await shown(true);
+    await tap(photo); await page.click('#takeOut'); await noted(/^เอา\S+ออกแล้ว$/);
+    assert.deepEqual(await names(), four);
+
+    // Full: a backup with more than fits fills it up and says what was left.
+    await restore('many.json', written(Array.from({ length: 18 }, (_, i) => ({ ...kept[i % 4], id: `n${i}`, slot: i * 1000 })))); await noted(/^กู้คืนแล้ว 12 ชิ้น อีก 6 ชิ้นไม่ได้วางเพราะชั้นเต็ม$/); await sleep(300);
+    assert.equal((await names()).length, 16);
+    assert.deepEqual(Object.values(await slots()).sort((a, b) => a - b), Array.from({ length: 16 }, (_, i) => i), 'each has a place of its own');
+    await shot('23-shelf-full');
+    await page.click('#leaveShelf'); await shown(false);
+    await page.click('#keep');
+    await page.waitForFunction(() => /ชั้นเต็มแล้ว/.test(document.querySelector('#error').hidden ? '' : document.querySelector('#error').textContent));
+    assert.equal(await page.evaluate(() => location.hash), '', 'and stays in the editor');
+
+    // Phones, also sideways: all sixteen in view.
+    for (const [width, height] of [[390, 844], [360, 740], [320, 568], [844, 390]]) {
+      await page.setViewport({ width, height, deviceScaleFactor: 2 }); await sleep(300);
+      const h1 = await rect('h1 span'), door = await rect('#openShelf');
+      assert.ok(h1.right <= door.left && door.right <= width, `the way to the shelf fits at ${width} px`);
+      for (const b of ['.upload', '#tune', '#saveShot', '#keep']) assert.ok(await page.$eval(`#dock ${b}`, e => e.scrollWidth <= e.clientWidth), `${b} fits at ${width} px`);
+      await page.click('#openShelf'); await shown(true); await sleep(300);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      const head = await rect('#shelfHead'), dock = await rect('#shelfDock');
+      assert.ok(dock.left >= 0 && dock.right <= width);
+      const hours = await rect('#hours'), name = await page.$eval('#shelfTitle', e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().right; });
+      assert.ok(name < hours.left && hours.right <= width && (width > height || hours.bottom < await page.$eval('#shelfHead p', e => e.getBoundingClientRect().top) + 6), `morning and night fit at ${width} px`);
+      for (const id of ['leaveShelf', 'backup', 'saveShelf']) assert.ok(await page.$eval('#' + id, e => e.scrollWidth <= e.clientWidth), `${id} fits at ${width} px`);
+      for (const s of await spots()) assert.ok(s.left >= 0 && s.right <= width && s.top >= (width < height ? head.bottom - 30 : 0) && s.bottom <= dock.top, `${s.name} is in view at ${width} px`);
+      await shot(`24-shelf-${width}`);
+      const still = await spots();
+      await page.evaluate(() => document.querySelector('#spots button').click()); await sleep(100);
+      assert.deepEqual([await page.$eval('#picked', e => getComputedStyle(e).visibility), await page.$eval('#shelfDock', e => getComputedStyle(e).visibility)], ['visible', 'hidden']);
+      assert.deepEqual(await spots(), still, `picking one shifts nothing at ${width} px`);
+      await page.click('#unpick');
+      await page.goBack(); await shown(false);
+    }
+
+    // With a finger: brushing over a piece turns the view, resting on it first picks it up, and a tap is a tap.
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
+    const touch = await page.createCDPSession(); await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await page.click('#openShelf'); await shown(true); await sleep(300);
+    const middle = async slot => page.evaluate(slot => new Promise(ok => {
+      indexedDB.open('acrylic-maker').onsuccess = e => { const db = e.target.result, q = db.transaction('pieces').objectStore('pieces').getAll(); q.onsuccess = () => { db.close(); const r = document.querySelector(`#spots [data-id="${q.result.find(k => k.slot === slot).id}"]`).getBoundingClientRect(); ok([r.x + r.width / 2, r.y + r.height / 2]); }; };
+    }), slot);
+    const who = () => page.evaluate(() => new Promise(ok => { indexedDB.open('acrylic-maker').onsuccess = e => { const db = e.target.result, q = db.transaction('pieces').objectStore('pieces').getAll(); q.onsuccess = () => { db.close(); ok(q.result.sort((a, b) => a.slot - b.slot).map(k => k.id)); }; }; }));
+    const swipe = async ([x, y], [u, v], rest) => { await page.touchscreen.touchStart(x, y); await sleep(rest); for (let i = 1; i <= 6; i++) { await page.touchscreen.touchMove(x + (u - x) * i / 6, y + (v - y) * i / 6); await sleep(16); } await page.touchscreen.touchEnd(); await sleep(250); };
+    const [low, up, all] = [await middle(8), await middle(15), await who()];
+    await swipe(low, up, 40);
+    assert.deepEqual(await who(), all, 'a quick swipe moves nothing');
+    assert.notDeepEqual(await middle(8), low, 'but the view turns');
+    await swipe(await middle(15), await middle(8), 40);
+    await swipe(await middle(8), await middle(15), 350);
+    assert.deepEqual(await who(), all.map((id, i) => i === 8 ? all[15] : i === 15 ? all[8] : id), 'held and dragged, the two change places');
+    assert.ok(await page.$eval('#picked', e => e.hidden));
+    for (const rest of [0, 500]) {
+      const [x, y] = await middle(4);
+      await page.touchscreen.touchStart(x, y); await sleep(rest);
+      assert.deepEqual([await middle(4), await page.$eval('#shelf', e => e.classList.contains('holding'))], [[x, y], false], 'nor does a finger that only rests');
+      await page.touchscreen.touchEnd(); await sleep(250);
+      assert.ok(!await page.$eval('#picked', e => e.hidden) && !await page.$eval('#shelf', e => e.classList.contains('holding')), `a tap of ${rest} ms picks`);
+      await page.click('#unpick');
+    }
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await page.goBack(); await shown(false);
+
+    assert.deepEqual([...outside], [], 'everything comes from this site');
+    assert.deepEqual(problems, []);
+    // A browser that will not store anything says so, and the piece stays where it is.
+    await page.evaluate(() => { IDBFactory.prototype.open = () => { throw new DOMException('no', 'SecurityError'); }; });
+    await page.click('#keep');
+    await page.waitForFunction(() => /ไม่ให้เก็บ.*SecurityError/.test(document.querySelector('#error').hidden ? '' : document.querySelector('#error').textContent));
+    assert.equal(await page.evaluate(() => location.hash), '');
+    console.log('shelf ok');
   } else if (process.env.KIND === 'plush') {
     const scene = () => look('#dock');
     await sleep(2500);                     // the first standy drops in and settles

@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Acrylic Maker เปลี่ยนรูปเป็นสแตนดี้ พวงกุญแจ และตุ๊กตา</title>
-<meta name="description" content="ใส่รูปอะไรก็ได้ แล้วเล่นกับสแตนดี้ พวงกุญแจ หรือตุ๊กตาผ้าสามมิติของคุณ">
+<meta name="description" content="ใส่รูปอะไรก็ได้ แล้วหมุนเล่นเป็นสแตนดี้ พวงกุญแจ หรือตุ๊กตาผ้าแบบสามมิติ">
 <meta property="og:title" content="Acrylic Maker เปลี่ยนรูปเป็นสแตนดี้ พวงกุญแจ และตุ๊กตา">
-<meta property="og:description" content="ใส่รูปอะไรก็ได้ แล้วเล่นกับสแตนดี้ พวงกุญแจ หรือตุ๊กตาผ้าสามมิติของคุณ">
+<meta property="og:description" content="ใส่รูปอะไรก็ได้ แล้วหมุนเล่นเป็นสแตนดี้ พวงกุญแจ หรือตุ๊กตาผ้าแบบสามมิติ">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M9 25V12a7 7 0 0 1 14 0v13z' fill='%23ffc928' stroke='%232b2f63' stroke-width='3'/><path d='M4 28h24' stroke='%232b2f63' stroke-width='4' stroke-linecap='round'/></svg>">
 </head>
 <body>
 <main id="app" data-kind="standy">
-  <canvas id="view" tabindex="0" aria-label="ชิ้นงานสามมิติ ลากหรือกดลูกศรเพื่อหมุน กด Enter เพื่อจิ้ม"></canvas>
+  <canvas id="view" tabindex="0" aria-label="ชิ้นงานสามมิติ ลากหรือกดลูกศรให้หมุน กด Enter แทนการจิ้ม"></canvas>
   <div id="sheet" hidden></div>
 
   <header id="title">
@@ -22,8 +22,10 @@
       <label><input type="radio" name="kind" value="cd"><span>กล่องซีดี</span></label>
       <label><input type="radio" name="kind" value="plush"><span>ตุ๊กตา</span></label>
     </fieldset>
-    <p id="fileHint">ลากเพื่อหมุน <span data-for="standy">จิ้มให้โยก</span><span data-for="charm">จิ้มให้แกว่ง</span><span data-for="cd">จิ้มให้เปิดฝา</span><span data-for="plush">จิ้มให้บุ๋ม</span><br>รูปไม่ถูกส่งออกจากเครื่องคุณ</p>
+    <p id="fileHint">ลากให้หมุน <span data-for="standy">จิ้มให้โยก</span><span data-for="charm">จิ้มให้แกว่ง</span><span data-for="cd">จิ้มให้เปิดฝา</span><span data-for="plush">จิ้มให้บุ๋ม</span><br>รูปอยู่แค่ในเครื่องคุณ ไม่ได้ส่งไปไหน</p>
   </header>
+
+  <button id="openShelf" class="slab"><svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.500 11L12 4l8.500 7"/><path d="M6 9.500V20h12V9.500M6 14.800h12"/></svg><span>ชั้นของฉัน</span><b id="shelfTally" hidden></b></button>
 
   <aside id="panel" aria-label="ปรับแต่ง" hidden>
     <fieldset class="group" data-for="cd"><legend>ภาพปก</legend>
@@ -39,7 +41,7 @@
         <label><input type="radio" name="cut" value="ai"><span>ตัดอัตโนมัติ</span></label>
       </div>
       <label class="slide" id="tolRow" hidden><span>ลบสีใกล้เคียง</span><output></output><input type="range" id="tolerance" min="5" max="150" value="40"></label>
-      <p class="hint" id="aiHint" hidden>เหมาะกับภาพอนิเมะและภาพวาด ครั้งแรกต้องโหลด 44–88 MB</p>
+      <p class="hint" id="aiHint" hidden>เหมาะกับรูปอนิเมะกับภาพวาด ใช้ครั้งแรกต้องโหลดก่อน 44–88 MB</p>
     </fieldset>
 
     <fieldset class="group"><legend>รูปทรง</legend>
@@ -82,7 +84,7 @@
         <button id="savePng">รูป<span data-for="standy charm plush">พื้นใส</span><span data-for="cd">ปก</span> (PNG)</button>
       </div>
     </details>
-    <p class="credit" data-for="standy charm plush">ตัดพื้นหลังด้วย <a href="https://github.com/SkyTNT/anime-segmentation" target="_blank" rel="noopener">anime-segmentation</a> โดย SkyTNT (Apache-2.0) พัฒนาบน <a href="https://github.com/xuebinqin/DIS" target="_blank" rel="noopener">IS-Net</a> โดย Qin et al., ECCV 2022</p>
+    <p class="credit" data-for="standy charm plush">ตัดพื้นหลังด้วย <a href="https://github.com/SkyTNT/anime-segmentation" target="_blank" rel="noopener">anime-segmentation</a> ของ SkyTNT (Apache-2.0) ต่อยอดจาก <a href="https://github.com/xuebinqin/DIS" target="_blank" rel="noopener">IS-Net</a> ของ Qin et al., ECCV 2022</p>
   </aside>
 
   <div id="foot">
@@ -106,7 +108,7 @@
       </fieldset>
     </div>
     <div id="dock">
-      <label class="slab upload"><input type="file" id="file" accept="image/*"><span id="uploadText">ใส่รูปของคุณ</span></label>
+      <label class="slab upload"><input type="file" id="file" accept="image/*"><svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.500" y="4.500" width="17" height="15" rx="3"/><path d="M4 16l4.500-4.500 4 4 2.500-2.500 5 4.500"/><circle cx="15.500" cy="9" r="1.200"/></svg><span id="uploadText">ใส่รูป<span class="roomy">เลย</span></span></label>
       <fieldset id="papers" class="dots"><legend class="sr">สีฉาก</legend></fieldset>
       <fieldset class="pick finish" data-for="plush"><legend class="sr">เนื้อผ้า</legend>
         <label><input type="radio" name="fabric" value="smooth" checked><span>ผ้าเรียบ</span></label>
@@ -118,10 +120,42 @@
         <label><input type="radio" name="finish" value="holo"><span>รุ้ง</span></label>
         <label><input type="radio" name="finish" value="glitter"><span>กลิตเตอร์</span></label>
       </fieldset>
-      <button id="tune" class="slab" aria-expanded="false" aria-controls="panel">ปรับแต่ง</button>
-      <button id="saveShot" class="slab main">บันทึกภาพ</button>
+      <button id="tune" class="slab" aria-expanded="false" aria-controls="panel"><svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h8M17 8h3M4 16h3M12 16h8"/><circle cx="14.500" cy="8" r="2.500"/><circle cx="9.500" cy="16" r="2.500"/></svg><span id="tuneText">ปรับแต่ง</span></button>
+      <button id="saveShot" class="slab main"><svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.500h3.200L9 5.500h6l1.800 3H20a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.500a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.300" r="3.200"/></svg><span>บันทึกภาพ</span></button>
+      <button id="keep" class="slab"><svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.500 11L12 4l8.500 7"/><path d="M6 9.500V20h12V9.500M6 14.800h12"/></svg><span id="keepText">เก็บเข้าชั้น</span></button>
     </div>
   </div>
+
+  <section id="shelf" aria-labelledby="shelfTitle" hidden>
+    <header id="shelfHead">
+      <h2 id="shelfTitle" tabindex="-1">ชั้นของฉัน</h2>
+      <p><span id="shelfCount"></span> <span id="shelfHint"></span></p>
+      <p>อยู่แค่ในเบราว์เซอร์นี้ ล้างข้อมูลเว็บแล้วจะหาย</p>
+    </header>
+    <div id="spots"></div>
+    <fieldset id="hours" class="pick kind"><legend class="sr">เวลาในฉาก</legend>
+      <label><input type="radio" name="hours" value="day" checked><span>เช้า</span></label>
+      <label><input type="radio" name="hours" value="night"><span>กลางคืน</span></label>
+    </fieldset>
+    <p id="shelfSaid" class="sr" role="status"></p>
+    <div class="foot">
+      <p id="shelfNote" class="toast" role="status" hidden><span id="shelfNoteText"></span> <button id="undo" type="button">เอากลับมา</button></p>
+      <div id="docks">
+      <div id="picked" class="dock" hidden>
+        <p><b id="pickedKind"></b><span id="pickedName"></span></p>
+        <button id="edit" class="slab main">หยิบมาแก้</button>
+        <button id="takeOut" class="slab">เอาออก</button>
+        <button id="unpick" class="slab">ปิด</button>
+      </div>
+      <div id="shelfDock" class="dock">
+        <button id="leaveShelf" class="slab"><svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6l-6 6 6 6M4.500 12H20"/></svg><span>กลับ<span class="roomy">ไปทำต่อ</span></span></button>
+        <button id="backup" class="slab"><svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10.500M7.500 10.500L12 15l4.500-4.500M4.500 19.500h15"/></svg><span>สำรองไว้</span></button>
+        <label class="slab upload"><input type="file" id="restore" accept=".json,application/json"><svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4.500M7.500 9L12 4.500 16.500 9M4.500 19.500h15"/></svg><span>กู้คืน</span></label>
+        <button id="saveShelf" class="slab main"><svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.500h3.200L9 5.500h6l1.800 3H20a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.500a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.300" r="3.200"/></svg><span>บันทึกภาพ</span></button>
+      </div>
+      </div>
+    </div>
+  </section>
   <div class="dropveil" aria-hidden="true">วางเลย</div>
 </main>
 <script type="module" src="/src/main.ts"></script>

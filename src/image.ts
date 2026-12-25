@@ -108,6 +108,18 @@ export function coverOf(src: HTMLCanvasElement, box: Box, zoom: number, x: numbe
   return { cover: out.c, scale };
 }
 
+/** Big enough to go on working from, and big enough for the shelf. */
+export const ART_MAX = 1600, SMALL_MAX = 512;
+/** A picture as a file. One that hides everything behind it takes a tenth of the space as JPEG. */
+export async function pictureOf(src: HTMLCanvasElement, max: number) {
+  const { c, x } = scaled(src, src.width, src.height, max), px = x.getImageData(0, 0, c.width, c.height).data;
+  let i = 3;
+  while (i < px.length && px[i] > 250) i += 4;
+  const blob = await new Promise<Blob | null>(ok => c.toBlob(ok, i < px.length ? 'image/png' : 'image/jpeg', .92));
+  if (!blob) throw new Error('no picture');
+  return { type: blob.type, data: await blob.arrayBuffer() };
+}
+
 /** Same silhouette in solid black: the area that gets white ink under the print. */
 export function silhouette(art: HTMLCanvasElement): HTMLCanvasElement {
   const { c, x } = canvas(art.width, art.height);

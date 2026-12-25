@@ -3,7 +3,7 @@ import * as T from 'three';
 export type Finish = 'clear' | 'holo' | 'glitter';
 
 /** Film laid over the acrylic. Its colours depend on the viewing angle, so turning the standy makes it play. */
-export const film = new T.ShaderMaterial({
+export const newFilm = () => new T.ShaderMaterial({
   transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true,
   uniforms: { mode: { value: 1 }, strength: { value: 1 } },
   vertexShader: `
